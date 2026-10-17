@@ -23,7 +23,7 @@ There is no generally available Enterprise release or feature entitlement in thi
 | If you need… | Current path |
 |---|---|
 | To inspect the authority lifecycle and run the included local scenario | Use the self-hosted Open Core package and disposable PostgreSQL target. |
-| A supported hosted service, managed backups, an uptime commitment, or vendor-operated upgrades | No released Veraxiv option is documented here yet. |
-| Enterprise administration, a qualified production deployment, or contractual support | No released Veraxiv option is documented here yet. |
+| A supported hosted service, managed backups, an uptime commitment, or vendor-operated upgrades | Hosted Veraxiv is not currently a generally available, production-supported release. |
+| Enterprise administration, a qualified production deployment, or contractual support | Veraxiv Enterprise is not currently a generally available, production-supported release. |
 
 We will update this page when an additional deployment option has a defined release scope, operator documentation, and published availability. No feature should be considered available solely because its source code or a planning document exists.

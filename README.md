@@ -18,7 +18,7 @@ The Open Core package is built for a single operator to run and understand local
 
 ## Editions and deployment
 
-This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Hosted and Enterprise deployments are not generally available releases in this snapshot; their features, service commitments, and support must not be inferred from roadmap material or source modules. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.
+This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Hosted and Enterprise are not currently generally available, production-supported Veraxiv releases; their features, service commitments, and support must not be inferred from roadmap material or source modules. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.
 
 ## What Veraxiv is for
 

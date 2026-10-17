@@ -6,7 +6,7 @@ Veraxiv is an authority boundary between an AI agent and a consequential action.
 
 ## Does this release include hosted or Enterprise Veraxiv?
 
-No. This source snapshot provides the self-hosted Open Core development release for one operator. Hosted and Enterprise deployments are not generally available releases here, and no service levels or additional feature entitlements are published in this repository. See [Editions and deployment options](DEPLOYMENT-OPTIONS.md) for what is included and the current limits.
+No. This source snapshot provides the self-hosted Open Core development release for one operator. Hosted and Enterprise are not currently generally available, production-supported Veraxiv releases. This statement is about release availability; source modules or roadmap material do not establish a supported product offering. See [Editions and deployment options](DEPLOYMENT-OPTIONS.md) for what is included and the current limits.
 
 ## Is Veraxiv the agent or decision-maker?
 

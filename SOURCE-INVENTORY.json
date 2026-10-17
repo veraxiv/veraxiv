@@ -62,8 +62,8 @@
     },
     {
       "path": "apps/web/app/oss-site.tsx",
-      "bytes": 20418,
-      "sha256": "700791d723fccd234b7862421c0806d6331b03152fcd1148e4e0748c1d3e5ee9",
+      "bytes": 20532,
+      "sha256": "6ad67da8bbc80e9425f1f0a73c026a32cf42ef5252b56f03eddf2dfe9493248b",
       "mode": "0644"
     },
     {
@@ -374,8 +374,8 @@
     },
     {
       "path": "docs/DEPLOYMENT-OPTIONS.md",
-      "bytes": 2800,
-      "sha256": "2ae61f31d75213561261528c00e5fe8603055acd17ffe738957d9dfba38f971a",
+      "bytes": 2872,
+      "sha256": "9488bf936999166e776e991b6229c62d1293f14969a58b96b2277f5792036be5",
       "mode": "0644"
     },
     {
@@ -392,8 +392,8 @@
     },
     {
       "path": "docs/FAQ.md",
-      "bytes": 8308,
-      "sha256": "4c4765ef43e13ef853c3fce9e7cfcddfcfcf87e403d8c727afa30f05169a2bfd",
+      "bytes": 8368,
+      "sha256": "1fd561cdc9524bcd3e1408d5806e2f01d87c7c56436ab1cacedde9091b6369be",
       "mode": "0644"
     },
     {
@@ -3548,8 +3548,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 14906,
-      "sha256": "994fd34c56777a09f3a1c85ccfbc2dd67763e986cae904cf06df253a04b4ee52",
+      "bytes": 14917,
+      "sha256": "b6d5fc58454ccdc39973ac2c7de5a938707d8a28e056e7e4b19ac183e8ea9412",
       "mode": "0644"
     },
     {
