@@ -20,8 +20,8 @@
     },
     {
       "path": "adr/resolved/ADR-OSS-LOCAL-EDITION.md",
-      "bytes": 1984,
-      "sha256": "f645a08ff766c10e9f66c6bf291567847fb3763b1a925b99da3685b5aefe17d8",
+      "bytes": 2515,
+      "sha256": "889a682969184f492ca7a1ae79f8ac5d305a94262b1429afd5fbcef3fe5115f5",
       "mode": "0644"
     },
     {
@@ -62,8 +62,8 @@
     },
     {
       "path": "apps/web/app/oss-site.tsx",
-      "bytes": 17199,
-      "sha256": "722c8f809348500d6fb123643574795488ab2e6132b0b13796fdfab89ffa78d4",
+      "bytes": 20418,
+      "sha256": "700791d723fccd234b7862421c0806d6331b03152fcd1148e4e0748c1d3e5ee9",
       "mode": "0644"
     },
     {
@@ -368,8 +368,14 @@
     },
     {
       "path": "docs/CAPABILITIES.md",
-      "bytes": 6378,
-      "sha256": "f0cdd97017eb8e1593cec9214d8e382b0f5627e10dc440af82cb54ca50e88851",
+      "bytes": 6719,
+      "sha256": "49fd0e85dabc103bcec8d65ee0dbbd103ee477b3f33d3b133a5c9a7dd0cb76f1",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/DEPLOYMENT-OPTIONS.md",
+      "bytes": 2800,
+      "sha256": "2ae61f31d75213561261528c00e5fe8603055acd17ffe738957d9dfba38f971a",
       "mode": "0644"
     },
     {
@@ -386,14 +392,14 @@
     },
     {
       "path": "docs/FAQ.md",
-      "bytes": 7875,
-      "sha256": "f1682e71918fa0b36b3d735770044a15950c2ccd614378a7ad57d107f60f90b4",
+      "bytes": 8308,
+      "sha256": "4c4765ef43e13ef853c3fce9e7cfcddfcfcf87e403d8c727afa30f05169a2bfd",
       "mode": "0644"
     },
     {
       "path": "docs/README.md",
-      "bytes": 4060,
-      "sha256": "d090b3d7336d8339aec582ae9f73fef4ec2e0b906279bf6450d14478ade1a65e",
+      "bytes": 4225,
+      "sha256": "6b2085fa7bceff9c7f7fec4e87abc3ae3315dd6a0dfe19dc507779953b907a91",
       "mode": "0644"
     },
     {
@@ -3542,8 +3548,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 14299,
-      "sha256": "8d4f333588bb6df10e6f41620de5476026948a8416f6367b20c9fbfaafcba348",
+      "bytes": 14906,
+      "sha256": "994fd34c56777a09f3a1c85ccfbc2dd67763e986cae904cf06df253a04b4ee52",
       "mode": "0644"
     },
     {
@@ -5510,8 +5516,8 @@
     },
     {
       "path": "tools/distribution/package.mjs",
-      "bytes": 8223,
-      "sha256": "f206f1e99b6c28aba8ea3ada7fa470106df1ccd3ce7182780e664e3ef6b185f4",
+      "bytes": 8252,
+      "sha256": "cba047ede8bcf877b9319dc11abad0aceb201a4bed4e760fe91d9ca7235367a5",
       "mode": "0644"
     },
     {

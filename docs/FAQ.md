@@ -4,6 +4,10 @@
 
 Veraxiv is an authority boundary between an AI agent and a consequential action. It binds identity, delegation, policy, required human approval, managed execution, observed state, and verifiable evidence to one exact action.
 
+## Does this release include hosted or Enterprise Veraxiv?
+
+No. This source snapshot provides the self-hosted Open Core development release for one operator. Hosted and Enterprise deployments are not generally available releases here, and no service levels or additional feature entitlements are published in this repository. See [Editions and deployment options](DEPLOYMENT-OPTIONS.md) for what is included and the current limits.
+
 ## Is Veraxiv the agent or decision-maker?
 
 No. The agent proposes an action. Veraxiv's trusted identity, delegation, and deterministic policy path decides whether that exact action is eligible to proceed. A model may return a bounded signal when explicitly configured, but it does not grant authority.

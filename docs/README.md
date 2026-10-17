@@ -5,10 +5,11 @@ These guides explain the self-hosted local product from installation through age
 ## Start here
 
 1. [Install and operate Veraxiv](../INSTALL.md) — prerequisites, state, first sign-in, lifecycle commands, troubleshooting, and removal.
-2. [Capabilities and qualification](CAPABILITIES.md) — what is included, what has been exercised, and what remains limited.
-3. [Architecture and trust boundaries](ARCHITECTURE.md) — components, state transitions, authority, credentials, and evidence flow.
-4. [Frequently asked questions](FAQ.md) — practical answers about decisions, models, approvals, data, and the local target.
-5. [Examples and templates](examples/README.md) — eight authority outcomes, a local MCP setup, sample inputs, and reusable action planning templates.
+2. [Editions and deployment options](DEPLOYMENT-OPTIONS.md) — what this self-hosted release includes and which hosted or Enterprise options are not yet available.
+3. [Capabilities and qualification](CAPABILITIES.md) — what is included, what has been exercised, and what remains limited.
+4. [Architecture and trust boundaries](ARCHITECTURE.md) — components, state transitions, authority, credentials, and evidence flow.
+5. [Frequently asked questions](FAQ.md) — practical answers about decisions, models, approvals, data, and the local target.
+6. [Examples and templates](examples/README.md) — eight authority outcomes, a local MCP setup, sample inputs, and reusable action planning templates.
 
 ## Learn the authority model
 

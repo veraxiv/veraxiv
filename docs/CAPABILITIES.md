@@ -2,6 +2,8 @@
 
 This page distinguishes source code from an operator-ready workflow. Veraxiv Open Core is a self-hosted development snapshot for one operator. The default local profile supplies a complete, deliberately constrained PostgreSQL demonstration path and its core authority services.
 
+The current release boundary is explicit: this repository contains the self-hosted Open Core snapshot. A hosted service and an Enterprise release are not generally available here. See [Editions and deployment options](DEPLOYMENT-OPTIONS.md) before treating any additional deployment, support, or organization-scale capability as available.
+
 ## Included capabilities
 
 | Capability | Current state | Operator-visible behavior |

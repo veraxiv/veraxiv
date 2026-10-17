@@ -16,6 +16,10 @@ The Open Core package is built for a single operator to run and understand local
 
 <p align="center"><a href="https://github.com/franciscohumarang/veraxiv">Source</a> · <a href="INSTALL.md">Install</a> · <a href="docs/README.md">Documentation index</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CAPABILITIES.md">Capabilities and status</a></p>
 
+## Editions and deployment
+
+This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Hosted and Enterprise deployments are not generally available releases in this snapshot; their features, service commitments, and support must not be inferred from roadmap material or source modules. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.
+
 ## What Veraxiv is for
 
 An agent credential can be valid while the proposed action is still unsafe. It may target the wrong resource, exceed a delegated grant, use stale evidence, change after approval, or report success without changing the target as expected. Veraxiv binds authority to the exact action and rechecks that authority at the managed execution boundary.
