@@ -1,0 +1,23 @@
+{
+  "$id": "veraxiv://schemas/evaluate-request/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "idempotency_key": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "idempotency_key",
+    "schema_version"
+  ],
+  "title": "evaluate-request",
+  "type": "object"
+}

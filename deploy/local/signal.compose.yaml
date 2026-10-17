@@ -1,0 +1,64 @@
+# Optional local-only model path. Also usable after the hosted customer-cell base.
+# Provider lifecycle/trust is enrolled separately; no model is pulled or qualified.
+services:
+  signal-layout:
+    profiles: [local-signal]
+    image: veraxiv-local-signal:0.1.0
+    build:
+      context: ../..
+      dockerfile: ml/evaluation/Dockerfile.local-signal
+      args: {PYTHON_IMAGE: "${VERAXIV_SIGNAL_PYTHON_IMAGE:?supply reviewed digest-pinned Python 3.12 bookworm image}"}
+    user: "0:0"
+    command: [initialize, /states/signal, "21003", "21003", "0700", /sockets/signal, "21003", "21003", "0700", /models/ollama, "21035", "21035", "0700"]
+    volumes: ["signal-state:/states/signal", "signal-sockets:/sockets/signal", "${VERAXIV_SIGNAL_MODEL_DIRECTORY:?supply preloaded private Ollama model directory}:/models/ollama"]
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+
+  local-model:
+    profiles: [local-signal]
+    image: ${VERAXIV_SIGNAL_OLLAMA_IMAGE:?supply reviewed digest-pinned Ollama image with serve entry point}
+    user: "21035:21035"
+    environment: {OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_MODELS: /models, OLLAMA_NO_CLOUD: "1", HOME: /home/ollama}
+    command: [serve]
+    volumes: ["${VERAXIV_SIGNAL_MODEL_DIRECTORY:?supply preloaded private Ollama model directory}:/models"]
+    depends_on:
+      signal-layout: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=128m", "/home/ollama:rw,noexec,nosuid,size=16m,uid=21035,gid=21035,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  local-signal:
+    profiles: [local-signal]
+    image: veraxiv-local-signal:0.1.0
+    build:
+      context: ../..
+      dockerfile: ml/evaluation/Dockerfile.local-signal
+      args: {PYTHON_IMAGE: "${VERAXIV_SIGNAL_PYTHON_IMAGE:?supply reviewed digest-pinned Python 3.12 bookworm image}"}
+    user: "21003:21003"
+    volumes:
+      - ${VERAXIV_SIGNAL_CONFIGURATION_DIRECTORY:?supply private model/provider pin configuration}:/run/secrets:ro
+      - signal-state:/var/lib/veraxiv/service
+      - signal-sockets:/run/local-signal
+    network_mode: service:local-model
+    depends_on:
+      signal-layout: {condition: service_completed_successfully}
+      local-model: {condition: service_started}
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  gateway:
+    volumes: ["signal-sockets:/run/local-signal:ro"]
+
+volumes:
+  signal-state:
+  signal-sockets:

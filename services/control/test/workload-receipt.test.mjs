@@ -1,0 +1,13 @@
+// Synthetic store cases only; native assurance is exercised in the scoped Docker journey.
+import test from 'node:test';import assert from 'node:assert/strict';
+import {ActionProposalStore} from '../dist/action-proposals.js';import {PostgresOperationalStore} from '../dist/operational-postgres-store.js';
+const identity={tenant_id:'tenant-a',principal_id:'principal-a'};const digest=`sha256:${'a'.repeat(64)}`;
+const record=()=>({status:'VERIFIED_UNDER_POLICY',actionId:'action-a',receiptId:'receipt-a',receiptDigest:digest,bundle:{receipt:{payload:{tenant_id:'tenant-a',action_id:'action-a',principal_id:'principal-a',execution_status:'EXECUTED',reconciliation_status:'VERIFIED',raw_result_evidence:{id:'result',digest},post_state:{id:'observed',digest}}}}});
+function store(t,item,state={receipt:'COMMITTED',signed_snapshot:{id:'receipt-a',digest}}){const s=new ActionProposalStore({});t.mock.method(s,'readState',async(actor,id)=>{assert.equal(actor,identity);assert.equal(id,'action-a');return state;});t.mock.method(PostgresOperationalStore.prototype,'listEvidence',async(tenant,id,limit,filter)=>{assert.equal(tenant,identity.tenant_id);assert.equal(id,'receipt-a');assert.deepEqual(filter,{actionId:'action-a',receiptId:'receipt-a'});return item?[item]:[];});return s;}
+test('owned pending action exposes only pending state',async t=>{const r=await store(t,undefined,{receipt:'NOT_ISSUED'}).readReceipt(identity,'action-a');assert.equal(r.status,'PENDING');assert.equal(r.bundle,undefined);});
+test('exact verified owned receipt bundle is returned',async t=>{const item=record();const r=await store(t,item).readReceipt(identity,'action-a');assert.equal(r.status,'AVAILABLE');assert.equal(r.bundle,item.bundle);});
+test('other tenant receipt is refused',async t=>{const item=record();item.bundle.receipt.payload.tenant_id='other';await assert.rejects(store(t,item).readReceipt(identity,'action-a'));});
+test('other principal receipt is refused',async t=>{const item=record();item.bundle.receipt.payload.principal_id='other';await assert.rejects(store(t,item).readReceipt(identity,'action-a'));});
+test('other action receipt is refused',async t=>{const item=record();item.actionId='other';await assert.rejects(store(t,item).readReceipt(identity,'action-a'));});
+test('missing or invalid receipt fails closed',async t=>{await assert.rejects(store(t,undefined).readReceipt(identity,'action-a'));const item=record();item.status='INVALID';await assert.rejects(store(t,item).readReceipt(identity,'action-a'));});
+test('snapshot substitution fails closed',async t=>{const item=record();item.receiptDigest=`sha256:${'b'.repeat(64)}`;await assert.rejects(store(t,item).readReceipt(identity,'action-a'));});

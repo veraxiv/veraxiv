@@ -1,0 +1,96 @@
+{
+  "$id": "veraxiv://schemas/event/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "action_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "action_version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "event_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "event_type": {
+      "enum": [
+        "action.proposed",
+        "action.normalizing",
+        "action.evaluating",
+        "action.rejected",
+        "action.decided",
+        "action.reevaluated",
+        "action.normalized",
+        "action.evaluated",
+        "execution.claimed",
+        "execution.admitted",
+        "execution.completed",
+        "reconciliation.completed",
+        "receipt.signed",
+        "receipt.committed"
+      ],
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "refs": {
+      "items": {
+        "additionalProperties": false,
+        "maxProperties": 256,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action_id",
+    "action_version",
+    "event_id",
+    "event_type",
+    "occurred_at",
+    "refs",
+    "schema_version",
+    "tenant_id"
+  ],
+  "title": "event",
+  "type": "object"
+}

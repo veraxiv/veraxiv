@@ -1,0 +1,23 @@
+# Optional, read-only one-shot audit of an explicitly restored database.
+# Merge with the corresponding base Compose file; no restore or deployment operation.
+services:
+  recovery-audit:
+    profiles: [recovery]
+    image: veraxiv-log-recovery:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: enforcement/Dockerfile
+      args: {CRATE: transparency-log, BINARY: veraxiv-log-recovery-check}
+    user: "21014:21014"
+    group_add: ["21000"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    entrypoint: ["/usr/local/bin/veraxiv-service"]
+    command: ["/run/recovery/audit.json"]
+    volumes:
+      - ${VERAXIV_RECOVERY_CONFIGURATION_DIRECTORY:?supply private recovery audit configuration}:/run/recovery:ro
+      - postgres-sockets:/run/veraxiv-postgres:ro
+volumes:
+  postgres-sockets:

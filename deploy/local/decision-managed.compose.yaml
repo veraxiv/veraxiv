@@ -1,0 +1,6 @@
+# Explicit development contract profile; no lifecycle promotion or gateway enablement.
+# Apply after decision.compose.yaml (and advisory overlay, if used).
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_JEV_PROFILE: managed-deployment

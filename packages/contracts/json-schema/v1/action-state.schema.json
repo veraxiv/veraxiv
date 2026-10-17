@@ -1,0 +1,202 @@
+{
+  "$id": "veraxiv://schemas/action-state/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "action_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "action_version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "approval_status": {
+      "enum": [
+        "NOT_REQUIRED",
+        "WAITING_APPROVAL",
+        "APPROVED",
+        "APPROVAL_DENIED"
+      ],
+      "type": "string"
+    },
+    "authorization": {
+      "enum": [
+        "EVALUATING",
+        "ALLOW",
+        "DENY",
+        "REQUIRE_APPROVAL",
+        "REQUIRE_VERIFICATION",
+        "DEFER",
+        "ERROR_FAIL_CLOSED"
+      ],
+      "type": "string"
+    },
+    "checkpoint": {
+      "$ref": "veraxiv://schemas/log-checkpoint-envelope/1.0"
+    },
+    "dispatch_evidence": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "execution": {
+      "enum": [
+        "NOT_STARTED",
+        "CLAIMED",
+        "DISPATCHING",
+        "IN_PROGRESS",
+        "EXECUTED",
+        "EXECUTION_FAILED",
+        "OUTCOME_UNKNOWN"
+      ],
+      "type": "string"
+    },
+    "external_execution_evidence": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "lifecycle": {
+      "enum": [
+        "PROPOSED",
+        "NORMALIZING",
+        "EVALUATING",
+        "REJECTED"
+      ],
+      "type": "string"
+    },
+    "log_inclusion": {
+      "$ref": "veraxiv://schemas/inclusion-proof/1.0"
+    },
+    "normalization_complete": {
+      "type": "boolean"
+    },
+    "receipt": {
+      "enum": [
+        "NOT_ISSUED",
+        "SIGNED",
+        "COMMITMENT_PENDING",
+        "COMMITTED"
+      ],
+      "type": "string"
+    },
+    "reconciliation": {
+      "enum": [
+        "NOT_STARTED",
+        "IN_PROGRESS",
+        "VERIFIED",
+        "DRIFT_DETECTED",
+        "RECONCILIATION_FAILED",
+        "INDETERMINATE"
+      ],
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "signed_snapshot": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "trusted_observations": {
+      "items": {
+        "additionalProperties": false,
+        "maxProperties": 256,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    }
+  },
+  "required": [
+    "action_id",
+    "action_version",
+    "authorization",
+    "execution",
+    "lifecycle",
+    "normalization_complete",
+    "receipt",
+    "reconciliation",
+    "schema_version",
+    "tenant_id"
+  ],
+  "title": "action-state",
+  "type": "object"
+}

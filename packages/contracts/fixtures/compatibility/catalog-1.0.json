@@ -1,0 +1,1695 @@
+{
+  "provenance": "Synthetic model round-trip inputs; no authority or integration evidence",
+  "samples": {
+    "action-intent": {
+      "action_id": "sample",
+      "action_type": "local.conformance",
+      "artifact_refs": [],
+      "context_refs": [],
+      "created_at": "2026-10-06T00:00:00.000Z",
+      "delegation_chain": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        }
+      ],
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "idempotency_key": "sample",
+      "kind": "action-intent",
+      "normalizer_id": "local-conformance",
+      "normalizer_version": "1.0",
+      "organization_id": "sample",
+      "parameters": {
+        "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "principal_id": "sample",
+      "resource": {
+        "environment": "sandbox",
+        "id": "sample",
+        "provider": "local",
+        "type": "conformance"
+      },
+      "schema_version": "1.0",
+      "task_refs": [],
+      "tenant_id": "sample"
+    },
+    "action-normalization-response": {
+      "proposal": {
+        "action_type": "local.conformance",
+        "artifact_refs": [],
+        "context_refs": [],
+        "delegation_chain": [
+          {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample"
+          }
+        ],
+        "idempotency_key": "sample",
+        "normalizer_id": "local-conformance",
+        "normalizer_version": "1.0",
+        "parameters": {
+          "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "resource": {
+          "environment": "sandbox",
+          "id": "sample",
+          "provider": "local",
+          "type": "conformance"
+        },
+        "schema_version": "1.0",
+        "task_refs": []
+      },
+      "schema_version": "1.0"
+    },
+    "action-proposal": {
+      "action_type": "local.conformance",
+      "artifact_refs": [],
+      "context_refs": [],
+      "delegation_chain": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        }
+      ],
+      "idempotency_key": "sample",
+      "normalizer_id": "local-conformance",
+      "normalizer_version": "1.0",
+      "parameters": {
+        "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "resource": {
+        "environment": "sandbox",
+        "id": "sample",
+        "provider": "local",
+        "type": "conformance"
+      },
+      "schema_version": "1.0",
+      "task_refs": []
+    },
+    "action-state": {
+      "action_id": "sample",
+      "action_version": 1,
+      "authorization": "EVALUATING",
+      "execution": "NOT_STARTED",
+      "lifecycle": "PROPOSED",
+      "normalization_complete": false,
+      "receipt": "NOT_ISSUED",
+      "reconciliation": "NOT_STARTED",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "agent-identity": {
+      "agent_id": "sample",
+      "organization_id": "sample",
+      "owner_principal_id": "sample",
+      "runtime_type": "openai",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample",
+      "trust_domain": "sample"
+    },
+    "agent-instance": {
+      "agent_id": "sample",
+      "created_at": "2026-10-06T00:00:00.000Z",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "instance_id": "sample",
+      "organization_id": "sample",
+      "principal_id": "sample",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample"
+    },
+    "application-secret-normalization-request": {
+      "artifact_refs": [],
+      "context_refs": [],
+      "delegation_chain": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        }
+      ],
+      "idempotency_key": "sample",
+      "native_request": {
+        "purpose": "sample",
+        "secret_id": "sample"
+      },
+      "task_refs": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        }
+      ]
+    },
+    "application-secret-normalization-result": {
+      "action_intent": {
+        "action_id": "sample",
+        "action_type": "local.conformance",
+        "artifact_refs": [],
+        "context_refs": [],
+        "created_at": "2026-10-06T00:00:00.000Z",
+        "delegation_chain": [
+          {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample"
+          }
+        ],
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "idempotency_key": "sample",
+        "kind": "action-intent",
+        "normalizer_id": "local-conformance",
+        "normalizer_version": "1.0",
+        "organization_id": "sample",
+        "parameters": {
+          "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "principal_id": "sample",
+        "resource": {
+          "environment": "sandbox",
+          "id": "sample",
+          "provider": "local",
+          "type": "conformance"
+        },
+        "schema_version": "1.0",
+        "task_refs": [],
+        "tenant_id": "sample"
+      }
+    },
+    "application-secret-version-ref": {
+      "object_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "secret_id": "sample",
+      "version_id": "sample"
+    },
+    "approval-record": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "algorithm": "Ed25519",
+      "approval_id": "sample",
+      "approved_at": "2026-10-06T00:00:00.000Z",
+      "basis_decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decision_context_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "disposition": "APPROVED",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "approval-record",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "reviewer_principal_id": "sample",
+      "roles": [
+        "sample"
+      ],
+      "schema_version": "1.0",
+      "scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "step_up_evidence": [],
+      "tenant_id": "sample"
+    },
+    "approval-record-envelope": {
+      "payload": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "algorithm": "Ed25519",
+        "approval_id": "sample",
+        "approved_at": "2026-10-06T00:00:00.000Z",
+        "basis_decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decision_context_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "disposition": "APPROVED",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "approval-record",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "reviewer_principal_id": "sample",
+        "roles": [
+          "sample"
+        ],
+        "schema_version": "1.0",
+        "scope": {
+          "actions": [
+            "local.conformance"
+          ],
+          "constraints": [],
+          "environments": [
+            "sample"
+          ],
+          "resources": [
+            "sample"
+          ],
+          "tasks": [
+            "sample"
+          ]
+        },
+        "step_up_evidence": [],
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "approval-request": {
+      "disposition": "APPROVED",
+      "idempotency_key": "sample",
+      "schema_version": "1.0"
+    },
+    "consistency-proof": {
+      "log_id": "sample",
+      "new_tree_size": 1,
+      "old_tree_size": 0,
+      "siblings": []
+    },
+    "decision-contract": {
+      "answer_space": [
+        "binary"
+      ],
+      "budgets": {
+        "allowed_clock_skew_ms": 0,
+        "approval_ttl_ms": 1,
+        "convergence_deadline_ms": 1,
+        "decision_ttl_ms": 1,
+        "evidence_ttl_ms": 1,
+        "max_attempts": 1,
+        "provider_deadline_ms": 1,
+        "signal_ttl_ms": 1
+      },
+      "contract_id": "sample",
+      "contract_version": 1,
+      "dataset_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fallbacks": {
+        "provider_error": "DENY",
+        "schema_error": "DENY",
+        "timeout": "DENY",
+        "unknown": "DENY"
+      },
+      "input_schema_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "max_false_allow_rate": 0,
+      "minimum_evaluation_samples": 1,
+      "output_schema_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "privacy_mode": "LOCAL_ONLY",
+      "schema_version": "1.0",
+      "semantics": "sample",
+      "tenant_id": "sample"
+    },
+    "decision-evaluation": {
+      "algorithm": "Ed25519",
+      "contract_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "contract_id": "sample",
+      "contract_semantic_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "contract_version": 1,
+      "dataset_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dataset_id": "sample",
+      "dataset_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dataset_version": 1,
+      "evaluation_kind": "OFFLINE_EVALUATION",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "decision-evaluation",
+      "provider_id": "sample",
+      "provider_model": "sample",
+      "provider_version": "sample",
+      "qualification_pass": false,
+      "report_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sample_count": 1,
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "decision-evaluation-envelope": {
+      "payload": {
+        "algorithm": "Ed25519",
+        "contract_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_id": "sample",
+        "contract_semantic_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_version": 1,
+        "dataset_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dataset_id": "sample",
+        "dataset_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dataset_version": 1,
+        "evaluation_kind": "OFFLINE_EVALUATION",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "decision-evaluation",
+        "provider_id": "sample",
+        "provider_model": "sample",
+        "provider_version": "sample",
+        "qualification_pass": false,
+        "report_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sample_count": 1,
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "decision-response": {
+      "action_id": "sample",
+      "schema_version": "1.0",
+      "state": {
+        "action_id": "sample",
+        "action_version": 1,
+        "authorization": "EVALUATING",
+        "execution": "NOT_STARTED",
+        "lifecycle": "PROPOSED",
+        "normalization_complete": false,
+        "receipt": "NOT_ISSUED",
+        "reconciliation": "NOT_STARTED",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "status": "PENDING"
+    },
+    "decision-signal": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "completed_at": "2026-10-06T00:00:00.000Z",
+          "outcome": "received",
+          "started_at": "2026-10-06T00:00:00.000Z"
+        }
+      ],
+      "contract": {
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "sample"
+      },
+      "contract_version": 1,
+      "created_at": "2026-10-06T00:00:00.000Z",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "input_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provider_id": "sample",
+      "provider_model": "sample",
+      "provider_version": "sample",
+      "schema_version": "1.0",
+      "signal_id": "sample",
+      "tenant_id": "sample",
+      "value": {
+        "type": "binary",
+        "value": false
+      },
+      "verification_state": "unverified"
+    },
+    "delegation-action-facts": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "action_type": "local.conformance",
+      "environment": "sample",
+      "resource_id": "sample",
+      "schema_version": "1.0",
+      "task_ids": [
+        "sample"
+      ]
+    },
+    "delegation-admin-revoke-request": {
+      "expected_version": 1,
+      "idempotency_key": "sample",
+      "schema_version": "1.0",
+      "target_id": "sample",
+      "target_kind": "root",
+      "tenant_id": "sample"
+    },
+    "delegation-agent-ceiling": {
+      "agent_id": "sample",
+      "ceiling_id": "sample",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "not_before": "2026-10-06T00:00:00.000Z",
+      "organization_id": "sample",
+      "schema_version": "1.0",
+      "scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "tenant_id": "sample"
+    },
+    "delegation-create-request": {
+      "allow_redelegation": false,
+      "ancestry": {
+        "grant": {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        },
+        "type": "parent"
+      },
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "idempotency_key": "sample",
+      "max_depth": 0,
+      "max_uses": 1,
+      "not_before": "2026-10-06T00:00:00.000Z",
+      "schema_version": "1.0",
+      "scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "subject_principal_id": "sample"
+    },
+    "delegation-event": {
+      "delegation_generation": 1,
+      "event_id": "sample",
+      "object_id": "sample",
+      "occurred_at": "2026-10-06T00:00:00.000Z",
+      "operation": "install",
+      "principal_id": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "delegation-grant": {
+      "algorithm": "Ed25519",
+      "allow_redelegation": false,
+      "ancestry": {
+        "grant": {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        },
+        "type": "parent"
+      },
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "grant_id": "sample",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "issuer_principal_id": "sample",
+      "key_id": "sample",
+      "kind": "delegation-grant",
+      "max_depth": 0,
+      "max_uses": 1,
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "not_before": "2026-10-06T00:00:00.000Z",
+      "schema_version": "1.0",
+      "scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "subject_principal_id": "sample",
+      "tenant_id": "sample"
+    },
+    "delegation-grant-envelope": {
+      "payload": {
+        "algorithm": "Ed25519",
+        "allow_redelegation": false,
+        "ancestry": {
+          "grant": {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample"
+          },
+          "type": "parent"
+        },
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "grant_id": "sample",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "issuer_principal_id": "sample",
+        "key_id": "sample",
+        "kind": "delegation-grant",
+        "max_depth": 0,
+        "max_uses": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "not_before": "2026-10-06T00:00:00.000Z",
+        "schema_version": "1.0",
+        "scope": {
+          "actions": [
+            "local.conformance"
+          ],
+          "constraints": [],
+          "environments": [
+            "sample"
+          ],
+          "resources": [
+            "sample"
+          ],
+          "tasks": [
+            "sample"
+          ]
+        },
+        "subject_principal_id": "sample",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "delegation-import-request": {
+      "envelope": {
+        "payload": {
+          "algorithm": "Ed25519",
+          "allow_redelegation": false,
+          "ancestry": {
+            "grant": {
+              "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "id": "sample"
+            },
+            "type": "parent"
+          },
+          "expires_at": "2026-10-07T00:00:00.000Z",
+          "grant_id": "sample",
+          "issued_at": "2026-10-06T00:00:00.000Z",
+          "issuer": "sample",
+          "issuer_principal_id": "sample",
+          "key_id": "sample",
+          "kind": "delegation-grant",
+          "max_depth": 0,
+          "max_uses": 1,
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "not_before": "2026-10-06T00:00:00.000Z",
+          "schema_version": "1.0",
+          "scope": {
+            "actions": [
+              "local.conformance"
+            ],
+            "constraints": [],
+            "environments": [
+              "sample"
+            ],
+            "resources": [
+              "sample"
+            ],
+            "tasks": [
+              "sample"
+            ]
+          },
+          "subject_principal_id": "sample",
+          "tenant_id": "sample"
+        },
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "idempotency_key": "sample",
+      "schema_version": "1.0"
+    },
+    "delegation-inspect-request": {
+      "leaf_id": "sample",
+      "schema_version": "1.0"
+    },
+    "delegation-install-request": {
+      "idempotency_key": "sample",
+      "object": {
+        "allow_redelegation": false,
+        "authority_id": "sample",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "installed_at": "2026-10-06T00:00:00.000Z",
+        "issuer_principal_id": "sample",
+        "max_depth": 0,
+        "max_uses": 1,
+        "not_before": "2026-10-06T00:00:00.000Z",
+        "organization_id": "sample",
+        "schema_version": "1.0",
+        "scope": {
+          "actions": [
+            "local.conformance"
+          ],
+          "constraints": [],
+          "environments": [
+            "sample"
+          ],
+          "resources": [
+            "sample"
+          ],
+          "tasks": [
+            "sample"
+          ]
+        },
+        "tenant_id": "sample"
+      },
+      "schema_version": "1.0"
+    },
+    "delegation-mutation-result": {
+      "delegation_generation": 1,
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "event_id": "sample",
+      "object_id": "sample",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "delegation-revoke-request": {
+      "expected_version": 1,
+      "grant_id": "sample",
+      "idempotency_key": "sample",
+      "schema_version": "1.0"
+    },
+    "delegation-root-authority": {
+      "allow_redelegation": false,
+      "authority_id": "sample",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "installed_at": "2026-10-06T00:00:00.000Z",
+      "issuer_principal_id": "sample",
+      "max_depth": 0,
+      "max_uses": 1,
+      "not_before": "2026-10-06T00:00:00.000Z",
+      "organization_id": "sample",
+      "schema_version": "1.0",
+      "scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "tenant_id": "sample"
+    },
+    "delegation-service-request": {
+      "body": {
+        "allow_redelegation": false,
+        "ancestry": {
+          "grant": {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample"
+          },
+          "type": "parent"
+        },
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "idempotency_key": "sample",
+        "max_depth": 0,
+        "max_uses": 1,
+        "not_before": "2026-10-06T00:00:00.000Z",
+        "schema_version": "1.0",
+        "scope": {
+          "actions": [
+            "local.conformance"
+          ],
+          "constraints": [],
+          "environments": [
+            "sample"
+          ],
+          "resources": [
+            "sample"
+          ],
+          "tasks": [
+            "sample"
+          ]
+        },
+        "subject_principal_id": "sample"
+      },
+      "operation": "create",
+      "schema_version": "1.0"
+    },
+    "delegation-state": {
+      "agent_id": "sample",
+      "ceiling_ref": {
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "sample",
+        "version": 1
+      },
+      "chain": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample",
+          "version": 1
+        }
+      ],
+      "delegation_generation": 1,
+      "effective_scope": {
+        "actions": [
+          "local.conformance"
+        ],
+        "constraints": [],
+        "environments": [
+          "sample"
+        ],
+        "resources": [
+          "sample"
+        ],
+        "tasks": [
+          "sample"
+        ]
+      },
+      "identity_generation": 1,
+      "instance_id": "sample",
+      "obligations": [],
+      "organization_id": "sample",
+      "principal_id": "sample",
+      "root_ref": {
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "sample",
+        "version": 1
+      },
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "trust_refs": [
+        {
+          "key_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_id": "sample",
+          "profile_kind": "identity",
+          "revision": 1
+        },
+        {
+          "key_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_id": "sample",
+          "profile_kind": "identity",
+          "revision": 1
+        }
+      ],
+      "valid_until": "2026-10-06T00:00:00.000Z"
+    },
+    "delegation-trust-request": {
+      "expected_revision": 0,
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "delegation-validation-request": {
+      "facts": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "action_type": "local.conformance",
+        "environment": "sample",
+        "resource_id": "sample",
+        "schema_version": "1.0",
+        "task_ids": [
+          "sample"
+        ]
+      },
+      "leaf_id": "sample",
+      "schema_version": "1.0"
+    },
+    "delegation-validation-result": {
+      "action_id": "sample",
+      "schema_version": "1.0",
+      "snapshot": {
+        "agent_id": "sample",
+        "ceiling_ref": {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample",
+          "version": 1
+        },
+        "chain": [
+          {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample",
+            "version": 1
+          }
+        ],
+        "delegation_generation": 1,
+        "effective_scope": {
+          "actions": [
+            "local.conformance"
+          ],
+          "constraints": [],
+          "environments": [
+            "sample"
+          ],
+          "resources": [
+            "sample"
+          ],
+          "tasks": [
+            "sample"
+          ]
+        },
+        "identity_generation": 1,
+        "instance_id": "sample",
+        "obligations": [],
+        "organization_id": "sample",
+        "principal_id": "sample",
+        "root_ref": {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample",
+          "version": 1
+        },
+        "schema_version": "1.0",
+        "tenant_id": "sample",
+        "trust_refs": [
+          {
+            "key_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "profile_id": "sample",
+            "profile_kind": "identity",
+            "revision": 1
+          },
+          {
+            "key_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "profile_id": "sample",
+            "profile_kind": "identity",
+            "revision": 1
+          }
+        ],
+        "valid_until": "2026-10-06T00:00:00.000Z"
+      },
+      "state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "VALID",
+      "tenant_id": "sample"
+    },
+    "error": {
+      "error": {
+        "code": "sample",
+        "message": "sample",
+        "request_id": "sample",
+        "retryable": false
+      }
+    },
+    "evaluate-request": {
+      "idempotency_key": "sample",
+      "schema_version": "1.0"
+    },
+    "event": {
+      "action_id": "sample",
+      "action_version": 1,
+      "event_id": "sample",
+      "event_type": "action.proposed",
+      "occurred_at": "2026-10-06T00:00:00.000Z",
+      "refs": [],
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "events-response": {
+      "events": [],
+      "schema_version": "1.0"
+    },
+    "evidence-record": {
+      "algorithm": "Ed25519",
+      "collected_at": "2026-10-06T00:00:00.000Z",
+      "collector_identity": "sample",
+      "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence_id": "sample",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "evidence-record",
+      "object_ref": "sample",
+      "observed_at": "2026-10-06T00:00:00.000Z",
+      "related_actions": [],
+      "related_artifacts": [],
+      "related_tasks": [],
+      "schema_version": "1.0",
+      "source_id": "sample",
+      "tenant_id": "sample",
+      "trust_class": "first_party_observed",
+      "type": "sample"
+    },
+    "evidence-record-envelope": {
+      "payload": {
+        "algorithm": "Ed25519",
+        "collected_at": "2026-10-06T00:00:00.000Z",
+        "collector_identity": "sample",
+        "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_id": "sample",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "evidence-record",
+        "object_ref": "sample",
+        "observed_at": "2026-10-06T00:00:00.000Z",
+        "related_actions": [],
+        "related_artifacts": [],
+        "related_tasks": [],
+        "schema_version": "1.0",
+        "source_id": "sample",
+        "tenant_id": "sample",
+        "trust_class": "first_party_observed",
+        "type": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "execute-request": {
+      "idempotency_key": "sample",
+      "schema_version": "1.0"
+    },
+    "execution-admission": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "adapter_id": "sample",
+      "adapter_version": "sample",
+      "admission_id": "sample",
+      "admitted_at": "2026-10-06T00:00:00.000Z",
+      "admitted_generation": 1,
+      "algorithm": "Ed25519",
+      "allowed_target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "allowed_uses": 1,
+      "audience": "sample",
+      "authorization_id": "sample",
+      "consumed_permit": true,
+      "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decision_id": "sample",
+      "dispatch_generation": 1,
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "fence": 1,
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "execution-admission",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "precondition_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_id": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "execution-admission-envelope": {
+      "payload": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "adapter_id": "sample",
+        "adapter_version": "sample",
+        "admission_id": "sample",
+        "admitted_at": "2026-10-06T00:00:00.000Z",
+        "admitted_generation": 1,
+        "algorithm": "Ed25519",
+        "allowed_target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "allowed_uses": 1,
+        "audience": "sample",
+        "authorization_id": "sample",
+        "consumed_permit": true,
+        "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decision_id": "sample",
+        "dispatch_generation": 1,
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "fence": 1,
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "execution-admission",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "precondition_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "request_id": "sample",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "execution-authorization": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "adapter_id": "sample",
+      "adapter_version": "sample",
+      "algorithm": "Ed25519",
+      "allowed_target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "allowed_uses": 1,
+      "audience": "sample",
+      "authorization_id": "sample",
+      "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decision_id": "sample",
+      "dispatch_generation": 1,
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "fence": 1,
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "execution-authorization",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "precondition_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "execution-authorization-envelope": {
+      "payload": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "adapter_id": "sample",
+        "adapter_version": "sample",
+        "algorithm": "Ed25519",
+        "allowed_target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "allowed_uses": 1,
+        "audience": "sample",
+        "authorization_id": "sample",
+        "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decision_id": "sample",
+        "dispatch_generation": 1,
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "fence": 1,
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "execution-authorization",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "precondition_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "execution-receipt": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "actual_capability": "L0",
+      "adapter_id": "sample",
+      "adapter_version": "sample",
+      "algorithm": "Ed25519",
+      "approval_refs": [],
+      "assurance": "OBSERVE_ONLY",
+      "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decision_id": "sample",
+      "delegation_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "delegation_refs": [],
+      "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "execution_status": "NOT_STARTED",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "execution-receipt",
+      "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "principal_id": "sample",
+      "reason_codes": [],
+      "receipt_id": "sample",
+      "reconciliation_status": "NOT_STARTED",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "execution-receipt-envelope": {
+      "payload": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "actual_capability": "L0",
+        "adapter_id": "sample",
+        "adapter_version": "sample",
+        "algorithm": "Ed25519",
+        "approval_refs": [],
+        "assurance": "OBSERVE_ONLY",
+        "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decision_id": "sample",
+        "delegation_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "delegation_refs": [],
+        "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "execution_status": "NOT_STARTED",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "execution-receipt",
+        "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "principal_id": "sample",
+        "reason_codes": [],
+        "receipt_id": "sample",
+        "reconciliation_status": "NOT_STARTED",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "execution-record": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "actual_capability": "L0",
+      "adapter_id": "sample",
+      "adapter_version": "sample",
+      "claim_id": "sample",
+      "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decision_id": "sample",
+      "execution_id": "sample",
+      "execution_status": "NOT_STARTED",
+      "idempotency_key": "sample",
+      "reason_codes": [],
+      "reconciliation_status": "NOT_STARTED",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "external-execution-request": {
+      "assurance": "SDK_GATED",
+      "evidence_refs": [],
+      "idempotency_key": "sample",
+      "result": "SUCCEEDED",
+      "schema_version": "1.0"
+    },
+    "identity-credential": {
+      "binding_id": "sample",
+      "credential_id": "sample",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "identity-credential-revocation": {
+      "expected_version": 0,
+      "idempotency_key": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "identity-enrollment": {
+      "agent": {
+        "agent_id": "sample",
+        "organization_id": "sample",
+        "owner_principal_id": "sample",
+        "runtime_type": "openai",
+        "schema_version": "1.0",
+        "status": "active",
+        "tenant_id": "sample",
+        "trust_domain": "sample"
+      },
+      "binding": {
+        "agent_id": "sample",
+        "audience": "sample",
+        "binding_id": "sample",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "external_run_id": "sample",
+        "instance_id": "sample",
+        "issuer": "sample",
+        "not_before": "2026-10-06T00:00:00.000Z",
+        "organization_id": "sample",
+        "principal_id": "sample",
+        "purpose": "workload",
+        "schema_version": "1.0",
+        "status": "active",
+        "subject": "sample",
+        "tenant_id": "sample",
+        "version": 1
+      },
+      "expected_generation": 0,
+      "idempotency_key": "sample",
+      "instance": {
+        "agent_id": "sample",
+        "created_at": "2026-10-06T00:00:00.000Z",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "instance_id": "sample",
+        "organization_id": "sample",
+        "principal_id": "sample",
+        "schema_version": "1.0",
+        "status": "active",
+        "tenant_id": "sample"
+      },
+      "organization": {
+        "organization_id": "sample",
+        "schema_version": "1.0",
+        "status": "active",
+        "tenant_id": "sample",
+        "version": 1
+      },
+      "owner": {
+        "organization_id": "sample",
+        "principal_id": "sample",
+        "principal_type": "human",
+        "schema_version": "1.0",
+        "status": "active",
+        "tenant_id": "sample"
+      },
+      "principal": {
+        "organization_id": "sample",
+        "principal_id": "sample",
+        "principal_type": "human",
+        "schema_version": "1.0",
+        "status": "active",
+        "tenant_id": "sample"
+      },
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "identity-enrollment-result": {
+      "binding_id": "sample",
+      "event_id": "sample",
+      "identity_generation": 1,
+      "instance_id": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "identity-event": {
+      "actor_id": "sample",
+      "event_id": "sample",
+      "identity_generation": 1,
+      "object_id": "sample",
+      "occurred_at": "2026-10-06T00:00:00.000Z",
+      "operation": "enroll",
+      "request_id": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "identity-hints": {
+      "schema_version": "1.0"
+    },
+    "identity-projection": {
+      "agent_id": "sample",
+      "credential_id": "sample",
+      "instance_id": "sample",
+      "organization_id": "sample",
+      "owner_principal_id": "sample",
+      "principal_id": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "valid_until": "2026-10-06T00:00:00.000Z"
+    },
+    "identity-revocation-request": {
+      "expected_version": 1,
+      "idempotency_key": "sample",
+      "schema_version": "1.0",
+      "target_id": "sample",
+      "target_kind": "tenant",
+      "tenant_id": "sample"
+    },
+    "identity-revocation-result": {
+      "event_id": "sample",
+      "identity_generation": 1,
+      "schema_version": "1.0",
+      "target_id": "sample",
+      "target_kind": "tenant",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "identity-service-request": {
+      "body": {
+        "schema_version": "1.0"
+      },
+      "operation": "identity",
+      "schema_version": "1.0"
+    },
+    "identity-trust-result": {
+      "revision": 1
+    },
+    "inclusion-proof": {
+      "leaf_index": 0,
+      "log_id": "sample",
+      "siblings": [],
+      "tree_size": 1
+    },
+    "key-history": {
+      "issuer": "sample",
+      "keys": [
+        {
+          "algorithm": "Ed25519",
+          "entire_history_invalid": false,
+          "key_id": "sample",
+          "not_after": "2026-10-07T00:00:00.000Z",
+          "not_before": "2026-10-06T00:00:00.000Z",
+          "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "purpose": "action-intent",
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "log-checkpoint": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "log-checkpoint",
+      "log_id": "sample",
+      "root_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "timestamp": "2026-10-06T00:00:00.000Z",
+      "tree_size": 0
+    },
+    "log-checkpoint-envelope": {
+      "payload": {
+        "algorithm": "Ed25519",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "log-checkpoint",
+        "log_id": "sample",
+        "root_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "1.0",
+        "tenant_id": "sample",
+        "timestamp": "2026-10-06T00:00:00.000Z",
+        "tree_size": 0
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "observed-state": {
+      "action_id": "sample",
+      "collected_at": "2026-10-06T00:00:00.000Z",
+      "desired_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence_ref": {
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "sample"
+      },
+      "observation_id": "sample",
+      "observed_at": "2026-10-06T00:00:00.000Z",
+      "observed_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "observer_identity": "sample",
+      "schema_version": "1.0",
+      "tenant_id": "sample",
+      "trust_class": "first_party_observed"
+    },
+    "operation-response": {
+      "action_id": "sample",
+      "operation_id": "sample",
+      "schema_version": "1.0",
+      "state": {
+        "action_id": "sample",
+        "action_version": 1,
+        "authorization": "EVALUATING",
+        "execution": "NOT_STARTED",
+        "lifecycle": "PROPOSED",
+        "normalization_complete": false,
+        "receipt": "NOT_ISSUED",
+        "reconciliation": "NOT_STARTED",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      }
+    },
+    "organization": {
+      "organization_id": "sample",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "policy-activation": {
+      "activation_id": "sample",
+      "actor_principal_id": "sample",
+      "algorithm": "Ed25519",
+      "bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "generation": 1,
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "policy-activation",
+      "review_evidence": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        }
+      ],
+      "schema_version": "1.0",
+      "tenant_id": "sample"
+    },
+    "policy-activation-envelope": {
+      "payload": {
+        "activation_id": "sample",
+        "actor_principal_id": "sample",
+        "algorithm": "Ed25519",
+        "bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "generation": 1,
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "policy-activation",
+        "review_evidence": [
+          {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "sample"
+          }
+        ],
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "policy-bundle": {
+      "algorithm": "Ed25519",
+      "budgets": {
+        "allowed_clock_skew_ms": 0,
+        "approval_ttl_ms": 1,
+        "convergence_deadline_ms": 1,
+        "decision_ttl_ms": 1,
+        "evidence_ttl_ms": 1,
+        "max_attempts": 1,
+        "provider_deadline_ms": 1,
+        "signal_ttl_ms": 1
+      },
+      "bundle_id": "sample",
+      "bundle_version": 1,
+      "engine": "OPA",
+      "engine_version": "sample",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "policy-bundle",
+      "language_version": "sample",
+      "required_approvals": [],
+      "required_facts": [],
+      "required_signals": [],
+      "rules": [
+        {
+          "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "path": "sample"
+        }
+      ],
+      "schema_version": "1.0",
+      "schema_versions": [
+        "1.0"
+      ],
+      "tenant_id": "sample"
+    },
+    "policy-bundle-envelope": {
+      "payload": {
+        "algorithm": "Ed25519",
+        "budgets": {
+          "allowed_clock_skew_ms": 0,
+          "approval_ttl_ms": 1,
+          "convergence_deadline_ms": 1,
+          "decision_ttl_ms": 1,
+          "evidence_ttl_ms": 1,
+          "max_attempts": 1,
+          "provider_deadline_ms": 1,
+          "signal_ttl_ms": 1
+        },
+        "bundle_id": "sample",
+        "bundle_version": 1,
+        "engine": "OPA",
+        "engine_version": "sample",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "policy-bundle",
+        "language_version": "sample",
+        "required_approvals": [],
+        "required_facts": [],
+        "required_signals": [],
+        "rules": [
+          {
+            "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "path": "sample"
+          }
+        ],
+        "schema_version": "1.0",
+        "schema_versions": [
+          "1.0"
+        ],
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "policy-decision": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "activation_generation": 1,
+      "algorithm": "Ed25519",
+      "decision_id": "sample",
+      "delegation_generation": 0,
+      "delegation_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "issuer": "sample",
+      "key_id": "sample",
+      "kind": "policy-decision",
+      "matched_rules": [],
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "outcome": "ALLOW",
+      "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "principal_id": "sample",
+      "reason_codes": [],
+      "required_obligations": [],
+      "risk_tier": "R0",
+      "schema_version": "1.0",
+      "signal_refs": [],
+      "tenant_id": "sample"
+    },
+    "policy-decision-envelope": {
+      "payload": {
+        "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action_id": "sample",
+        "activation_generation": 1,
+        "algorithm": "Ed25519",
+        "decision_id": "sample",
+        "delegation_generation": 0,
+        "delegation_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "issued_at": "2026-10-06T00:00:00.000Z",
+        "issuer": "sample",
+        "key_id": "sample",
+        "kind": "policy-decision",
+        "matched_rules": [],
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "outcome": "ALLOW",
+        "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "principal_id": "sample",
+        "reason_codes": [],
+        "required_obligations": [],
+        "risk_tier": "R0",
+        "schema_version": "1.0",
+        "signal_refs": [],
+        "tenant_id": "sample"
+      },
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "postgres-normalization-request": {
+      "artifact_refs": [],
+      "context_refs": [],
+      "delegation_chain": [],
+      "idempotency_key": "sample",
+      "native_request": {
+        "sql": "sample"
+      },
+      "task_refs": []
+    },
+    "principal": {
+      "organization_id": "sample",
+      "principal_id": "sample",
+      "principal_type": "human",
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample"
+    },
+    "receipt-bundle": {
+      "receipt": {
+        "payload": {
+          "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action_id": "sample",
+          "actual_capability": "L0",
+          "adapter_id": "sample",
+          "adapter_version": "sample",
+          "algorithm": "Ed25519",
+          "approval_refs": [],
+          "assurance": "OBSERVE_ONLY",
+          "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "decision_id": "sample",
+          "delegation_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "delegation_refs": [],
+          "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "execution_status": "NOT_STARTED",
+          "issued_at": "2026-10-06T00:00:00.000Z",
+          "issuer": "sample",
+          "key_id": "sample",
+          "kind": "execution-receipt",
+          "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "principal_id": "sample",
+          "reason_codes": [],
+          "receipt_id": "sample",
+          "reconciliation_status": "NOT_STARTED",
+          "schema_version": "1.0",
+          "tenant_id": "sample"
+        },
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "schema_version": "1.0"
+    },
+    "receipt-response": {
+      "action_id": "sample",
+      "schema_version": "1.0",
+      "state": {
+        "action_id": "sample",
+        "action_version": 1,
+        "authorization": "EVALUATING",
+        "execution": "NOT_STARTED",
+        "lifecycle": "PROPOSED",
+        "normalization_complete": false,
+        "receipt": "NOT_ISSUED",
+        "reconciliation": "NOT_STARTED",
+        "schema_version": "1.0",
+        "tenant_id": "sample"
+      },
+      "status": "PENDING"
+    },
+    "reconciliation-result": {
+      "action_id": "sample",
+      "completed_at": "2026-10-06T00:00:00.000Z",
+      "desired_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "observer_identity": "sample",
+      "reason_codes": [],
+      "reconciliation_id": "sample",
+      "schema_version": "1.0",
+      "status": "INDETERMINATE",
+      "tenant_id": "sample"
+    },
+    "task-reference-request": {
+      "document": {},
+      "schema_version": "1.0",
+      "task_id": "sample"
+    },
+    "task-reference-result": {
+      "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence_id": "sample",
+      "trust_class": "agent_asserted"
+    },
+    "tenant": {
+      "identity_generation": 1,
+      "schema_version": "1.0",
+      "status": "active",
+      "tenant_id": "sample",
+      "version": 1
+    },
+    "verification-result": {
+      "checks": {
+        "action_digest": "PASS",
+        "evidence_root": "PASS",
+        "issuer_at_issuance": "PASS",
+        "policy_digest": "PASS",
+        "schema": "PASS",
+        "signature": "PASS",
+        "transparency": "PASS"
+      },
+      "diagnostic_codes": [],
+      "schema_version": "1.0",
+      "status": "VERIFIED_UNDER_POLICY"
+    },
+    "verification-result-union": {
+      "checks": {
+        "action_digest": "PASS",
+        "evidence_root": "PASS",
+        "issuer_at_issuance": "PASS",
+        "policy_digest": "PASS",
+        "schema": "PASS",
+        "signature": "PASS",
+        "transparency": "PASS"
+      },
+      "diagnostic_codes": [],
+      "schema_version": "1.0",
+      "status": "VERIFIED_UNDER_POLICY"
+    },
+    "workload-binding": {
+      "agent_id": "sample",
+      "audience": "sample",
+      "binding_id": "sample",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "external_run_id": "sample",
+      "instance_id": "sample",
+      "issuer": "sample",
+      "not_before": "2026-10-06T00:00:00.000Z",
+      "organization_id": "sample",
+      "principal_id": "sample",
+      "purpose": "workload",
+      "schema_version": "1.0",
+      "status": "active",
+      "subject": "sample",
+      "tenant_id": "sample",
+      "version": 1
+    }
+  }
+}

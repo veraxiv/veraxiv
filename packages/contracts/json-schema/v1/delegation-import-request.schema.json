@@ -1,0 +1,27 @@
+{
+  "$id": "veraxiv://schemas/delegation-import-request/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "envelope": {
+      "$ref": "veraxiv://schemas/delegation-grant-envelope/1.0"
+    },
+    "idempotency_key": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "envelope",
+    "idempotency_key",
+    "schema_version"
+  ],
+  "title": "delegation-import-request",
+  "type": "object"
+}

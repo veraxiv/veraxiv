@@ -1,0 +1,24 @@
+# Optional Jev advisory evidence review. Uses the original worker identity;
+# never run its decision and evidence modes simultaneously with that identity.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_JEV_PROFILE: evidence-review
+  decision-layout:
+    command: [initialize, /states/decision, "21003", "21003", "0700", /sockets/decision, "21003", "21043", "0710"]
+    volumes:
+      - evidence-review-sockets:/sockets/decision
+  decision-worker:
+    group_add: ["21043"]
+    volumes:
+      - evidence-review-sockets:/run/decision-worker
+  control:
+    group_add: ["21043"]
+    environment:
+      VERAXIV_EVIDENCE_REVIEW_ENABLED: "true"
+      VERAXIV_EVIDENCE_REVIEW_CONFIG: /run/control-config/local-evidence-review.json
+      VERAXIV_ADVISORY_QUERY_BIN: /usr/local/bin/veraxiv-advisory-query
+    volumes:
+      - evidence-review-sockets:/run/evidence-review:ro
+volumes:
+  evidence-review-sockets:

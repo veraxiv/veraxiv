@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {postgresNormalizationInput,normalizePostgres} from '../dist/postgres-normalization.js';
+const input=()=>({idempotency_key:'delete-1',native_request:{sql:"DELETE FROM app.sessions WHERE id = 1"},delegation_chain:[],task_refs:[],artifact_refs:[],context_refs:[]});
+test('accepts bounded native SQL without caller authority',()=>assert.deepEqual(postgresNormalizationInput(input()),input()));
+test('rejects every caller identity or target override',()=>{for(const key of ['tenant_id','organization_id','principal_id','agent_id','action_id','connection_config','provider'])assert.throws(()=>postgresNormalizationInput({...input(),[key]:'attacker'}),/INVALID_NORMALIZATION_REQUEST/);});
+test('rejects credentials nested in native request',()=>assert.throws(()=>postgresNormalizationInput({...input(),native_request:{sql:'DELETE FROM app.sessions WHERE id=1',dsn:'secret'}}),/INVALID_NORMALIZATION_REQUEST/));
+test('bounds UTF8 SQL bytes and rejects blank SQL',()=>{for(const sql of ['','  ','é'.repeat(8193)])assert.throws(()=>postgresNormalizationInput({...input(),native_request:{sql}}),/INVALID_NORMALIZATION_REQUEST/);});
+test('rejects ambiguous references and excessive arrays',()=>{for(const delegation_chain of ['grant',null,new Array(1025).fill({})])assert.throws(()=>postgresNormalizationInput({...input(),delegation_chain}),/INVALID_NORMALIZATION_REQUEST/);});
+test('rejects path/header injection through identifier',()=>{for(const idempotency_key of ['../target','a\r\nHost:evil','',':bad'])assert.throws(()=>postgresNormalizationInput({...input(),idempotency_key}),/INVALID_NORMALIZATION_REQUEST/);});
+test('missing native configuration fails closed',async()=>{await assert.rejects(normalizePostgres({},undefined,'unused'),/NORMALIZER_UNAVAILABLE/);});
+test('missing or duplicated bearer is rejected before transport',async()=>{for(const rawHeaders of [[],['Authorization','Bearer a','Authorization','Bearer b'],['Authorization','Basic a']]){const request=Readable.from([JSON.stringify(input())]);request.rawHeaders=rawHeaders;await assert.rejects(normalizePostgres(request,'/unused','unused'),/AUTHENTICATION_FAILED/);}});

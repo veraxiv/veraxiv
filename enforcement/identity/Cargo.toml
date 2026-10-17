@@ -1,0 +1,28 @@
+[package]
+name = "veraxiv-identity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+aws-kms = ["dep:veraxiv-local-policy-signer", "veraxiv-local-policy-signer/aws-kms"]
+
+[dependencies]
+veraxiv-local-policy-signer = { path = "../../services/control/signer", optional = true }
+base64 = "=0.22.1"
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+veraxiv-crypto = { path = "../crypto" }
+jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["rust_crypto"] }
+rsa = "=0.9.10"
+postgres = "=0.19.14"
+sha2 = "=0.10.9"
+hmac = "=0.12.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+libc = "=0.2.190"
+veraxiv-contracts = { path = "../../packages/contracts/generated/rust" }
+chrono = "=0.4.45"
+getrandom = "=0.2.17"
+
+[dev-dependencies]
+ed25519-dalek = "=2.2.0"

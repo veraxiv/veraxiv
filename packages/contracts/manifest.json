@@ -1,0 +1,735 @@
+{
+  "schemas": [
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:action-intent:v1",
+      "path": "json-schema/v1/action-intent.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/action-intent/1.0",
+      "source_sha256": "f93ff2e8deb1d6ec9901e122af219f9c384e178e1183d63f735f33882287fe44"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/action-normalization-response.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/action-normalization-response/1.0",
+      "source_sha256": "5c12e5f06347ba854678d58f4ed3f0a806fea0e71cbd6d965c58dab83d05a0eb"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/action-proposal.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/action-proposal/1.0",
+      "source_sha256": "029106a393bb87e8315fade9ea943563071b821b6db18d40d889c4165b6aaa1d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/action-state.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/action-state/1.0",
+      "source_sha256": "36c22c8084f5587b894994d04bc0ad0e8141d703c363c359611f2369723a2042"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/agent-identity.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/agent-identity/1.0",
+      "source_sha256": "2557568292ef1afa78b8817c1ecccf64982f85022e5ccb5340c0a86bbc7e338e"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/agent-instance.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/agent-instance/1.0",
+      "source_sha256": "9ca9eb0a3c7d8d7b9ea2b6ed9907109e0fac570dd3d78ce47fb87c4af0c15add"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/application-secret-normalization-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/application-secret-normalization-request/1.0",
+      "source_sha256": "2842d38d4afd71d7aa2fa83a65d258713c72efc1859a280b45e29b8b41ae9ad1"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/application-secret-normalization-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/application-secret-normalization-result/1.0",
+      "source_sha256": "9ed9061db48041cf04ac349ff3aa965218d5108cfe794f0777e91b651e80e6aa"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/application-secret-version-ref.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/application-secret-version-ref/1.0",
+      "source_sha256": "1316854ba910172c61aef9f403cf3d155edd8aa30e0dd7bac29631f201ee36dd"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:approval-record:v1",
+      "path": "json-schema/v1/approval-record.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/approval-record/1.0",
+      "source_sha256": "c85da7d2d291812c5a2b44a39a7145a0a8d1b1e9040830a34a44fad3797392db"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/approval-record-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/approval-record-envelope/1.0",
+      "source_sha256": "4a2257c1806b81723f52ac9bc91a708cfd9f6d7dd57458eef81fc16ae9a77a82"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/approval-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/approval-request/1.0",
+      "source_sha256": "d9bf4c59091d2f85b07a726f3b6d095810bf4fd9d999aa39cf4ef82a1169b1b8"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/consistency-proof.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/consistency-proof/1.0",
+      "source_sha256": "61cf50545e5bae4cc80cb1f70b8c87159ac8d989c02fbb002e515116cf38cc4b"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-contract.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/decision-contract/1.0",
+      "source_sha256": "3ed01a58dd6bbc66b0086ee717ea296b83f7b1e4c744948082a6b35c5efd6324"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-contract-v1-1.schema.json",
+      "release_version": "1.1",
+      "schema_id": "veraxiv://schemas/decision-contract/1.1",
+      "source_sha256": "e133fa5871ce0c0af56b073eb510960d3b8b49bed73fff5505a7646f0c7f46a4"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:decision-evaluation:v1",
+      "path": "json-schema/v1/decision-evaluation.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/decision-evaluation/1.0",
+      "source_sha256": "282bfa79796c72ec51d35085ca93d66b5d675e97d6b446f370e53a77a4f4cd10"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-evaluation-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/decision-evaluation-envelope/1.0",
+      "source_sha256": "a7b77e52304828cd602821fc7f0b5bda01fc091ef334d41ee7ebe9d9b5fcb99d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-response.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/decision-response/1.0",
+      "source_sha256": "845354c13d9d00f4f8c95718d36c861a490c8fb343c8d0eaa255c97dc243f45b"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-signal.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/decision-signal/1.0",
+      "source_sha256": "0a88b3ea0687e3592a5a6ff2c9ce76d64cf1dd6ba385621c0e25fa9400afa2fb"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-signal-attestation-v1-1.schema.json",
+      "release_version": "1.1",
+      "schema_id": "veraxiv://schemas/decision-signal-attestation/1.1",
+      "source_sha256": "74229a59de52842decced6fc16dc3c5689681f2979ceeaeef73a1eb6ff3410bc"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/decision-signal-v1-1.schema.json",
+      "release_version": "1.1",
+      "schema_id": "veraxiv://schemas/decision-signal/1.1",
+      "source_sha256": "503a2760e207a8399fa6d32e08415c2cf6e16ba15f3e9c862332085854b5d350"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-action-facts.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-action-facts/1.0",
+      "source_sha256": "0f11542026816871bc94c848561232cf6e4714af865e7ea9c17e4d6092d38a59"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-admin-revoke-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-admin-revoke-request/1.0",
+      "source_sha256": "8b88f5de8f06fb432e57069c9ce10b7154826a40b02822220bfe2c03a5295a6d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-agent-ceiling.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-agent-ceiling/1.0",
+      "source_sha256": "cdaea411fb61a59dd649e8f36abde19e6a6f38ce5938b72adb2c8bb551ff49e2"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-create-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-create-request/1.0",
+      "source_sha256": "d5878b49433b4c6abed826a0b76f59ec4c374a5b8d87d4d84049fd4e1b9a9d04"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-event.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-event/1.0",
+      "source_sha256": "4c942b028d89e6cba3f7b5d7a7e4b90441a41153775384568920831f91d24be1"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:delegation-grant:v1",
+      "path": "json-schema/v1/delegation-grant.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-grant/1.0",
+      "source_sha256": "cc43b38820a02c2b14c855cced36a7d24f89d4de85d143cb7ec74472957b74b0"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-grant-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-grant-envelope/1.0",
+      "source_sha256": "12e1d6ec34d76bc945cd6e82b1e775d0a6ff65a53fb2849d8b5a759d4eee0c6c"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-import-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-import-request/1.0",
+      "source_sha256": "1fdebd3963e7bde1580ba1658db5e64f737d643da7449db12298e524152769c9"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-inspect-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-inspect-request/1.0",
+      "source_sha256": "b6f24eff410deda75c010dcbacad50814d27e560a0efd6e536c7afab3df74671"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-install-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-install-request/1.0",
+      "source_sha256": "204c5f1ae91c4a413b06114c5039ead4a31572316235dc91e6bd03ffee126b1d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-mutation-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-mutation-result/1.0",
+      "source_sha256": "b038496686b21cc37b30cb7c1c0d8fa18a8af2c9c468b0d234f66cd317f3ce49"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-revoke-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-revoke-request/1.0",
+      "source_sha256": "0b4052bb26c150115d7d6adfbb6c8e1bd0e8ae45045796cfe175e856a21bf86e"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-root-authority.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-root-authority/1.0",
+      "source_sha256": "5ed4023306fb0d0ebbfe58fe7d69fbb33cc8f58dd8de0a950f257766ba28ba79"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-service-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-service-request/1.0",
+      "source_sha256": "59868960bb32b1c3c1e0fb3058743b0719a3b19232e015a73a7d6977ba940336"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-state.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-state/1.0",
+      "source_sha256": "5dfa465e93f5661a4195aafbf48c6de147f2b2bca745e29fbf81b9d522c59b82"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-trust-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-trust-request/1.0",
+      "source_sha256": "57b6ed91753bc521030251c075ece4b1a1e9245a9bdde4416e6bef092f8d8b43"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-validation-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-validation-request/1.0",
+      "source_sha256": "28c585a8de6dc6e9eb9b25fba3ddcb46f7d043b7747681de07134a891b3e5848"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/delegation-validation-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/delegation-validation-result/1.0",
+      "source_sha256": "0a518afce56f587ff77966d5d023c642105afb06d34132d8c508133627441ec4"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/error.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/error/1.0",
+      "source_sha256": "b31f687f56ff483cd21cd0e41280f25a173721b990337fff00bbd344dd09dc4c"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/evaluate-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/evaluate-request/1.0",
+      "source_sha256": "e0d61dd3576778a5ff710c85c5c48c03aaec572c930894f90bd1b49ded726d52"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/event.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/event/1.0",
+      "source_sha256": "f90956aee93ea4ba5403f1bb2dc4dcd01ba652d554763a5fff8ae0bf670055f9"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/events-response.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/events-response/1.0",
+      "source_sha256": "cd395365e62665dfb771c4bafa6ef75d50311a74d463f43e5a05328bf054a95b"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:evidence-record:v1",
+      "path": "json-schema/v1/evidence-record.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/evidence-record/1.0",
+      "source_sha256": "a6887e0aebd8ddbdc386ef01eb538df59610b3abe8528ee999a6a5e0e077d317"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/evidence-record-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/evidence-record-envelope/1.0",
+      "source_sha256": "c2ed3863561fb6cb4f034e3be4e4e5bc8ba55a132276030b5eb6c628485fda8a"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/execute-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execute-request/1.0",
+      "source_sha256": "5d5ab0ab09b961724306b69443e4cc08dbc36da6276cea34948decc3d1eb688f"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:execution-admission:v1",
+      "path": "json-schema/v1/execution-admission.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-admission/1.0",
+      "source_sha256": "f0e400f2cdb845589a32b52d2c96aaf19684d8cd8c310662ffe657ffb6ea5fbe"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/execution-admission-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-admission-envelope/1.0",
+      "source_sha256": "4d7cd6f31108566ccab4e133c086dc48764449e550310e6cd8d5159affbf5575"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:execution-authorization:v1",
+      "path": "json-schema/v1/execution-authorization.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-authorization/1.0",
+      "source_sha256": "169624b6ef0d9349e2fb0b1317214114d4caad13a898dcf0b35f95e2aeb3508d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/execution-authorization-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-authorization-envelope/1.0",
+      "source_sha256": "0a82c1dbcbc84487e38e5a15b045a6adfc3cebfa35f16d076b4fb9cd3355e672"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:execution-receipt:v1",
+      "path": "json-schema/v1/execution-receipt.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-receipt/1.0",
+      "source_sha256": "4009727bf772002ca59888a39adb88cd1a47fb348577c838bc207f0d9a4feb50"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/execution-receipt-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-receipt-envelope/1.0",
+      "source_sha256": "b40458bcb441688b354cdea5cd645642ba37068fa7ba318562f72ee3a3160b68"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/execution-record.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/execution-record/1.0",
+      "source_sha256": "2c124547c76604eafc079f5adf254f825fcb1e86791a96ba58cf4a37db881070"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/external-execution-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/external-execution-request/1.0",
+      "source_sha256": "73489778a6f97b922d590e28f1d4bdefb622625880a068776e06351730083e8c"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-credential.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-credential/1.0",
+      "source_sha256": "ed175beb1eb6af8eeaaca660a19b82542405737eff2624ce748fb8c538e620cb"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-credential-revocation.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-credential-revocation/1.0",
+      "source_sha256": "d2b680b0981286891c3efba81d6ddf1a7eba092b47fb5caa4ac9951ec4653059"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-enrollment.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-enrollment/1.0",
+      "source_sha256": "041b6e80c43fd0db48d7aec9490fe2cc0b02e08bf87ba5868c1abc4a36dd45e3"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-enrollment-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-enrollment-result/1.0",
+      "source_sha256": "641e6647bc19e1ddc51d272e774092d51b9a8cdb7aaaf2338435e2f5f6ca7686"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-event.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-event/1.0",
+      "source_sha256": "b09a60d95892315656d5fb01b8ebbaa3c38e8ea629854b251128efd1eea36701"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-hints.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-hints/1.0",
+      "source_sha256": "0d4a1c61684cb3090bca430f174d61af17c836102fe90f625ccb22fe796b5457"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-projection.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-projection/1.0",
+      "source_sha256": "d7f9d63467a24907886baae9708b51b43b717f318cf29c92f1b41032fd8a96c8"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-revocation-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-revocation-request/1.0",
+      "source_sha256": "0223521455ac9a8fdc29e2caa0aa798549580366d0b90ef5234401871759c172"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-revocation-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-revocation-result/1.0",
+      "source_sha256": "51719a2e747190d968efe9139cf5caa80b0a8ec7a0f74aa6fa5423f5abc626e0"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-service-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-service-request/1.0",
+      "source_sha256": "73c97f8c18edfe262024b171f3a101417d6b9d7139845bc366d432c27a479d32"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/identity-trust-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/identity-trust-result/1.0",
+      "source_sha256": "62dbebc05c0bd4e8ee7e1e8d9cd5ab40376924757139247dca32711a4226f145"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/inclusion-proof.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/inclusion-proof/1.0",
+      "source_sha256": "0af06c8b7815c00f174414d91a248f5babdf0fbc80efa49ca813b5de7533e8c2"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/key-history.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/key-history/1.0",
+      "source_sha256": "44fccdba70a49e2bb632f786143b8e0d253afeead18909c22ac83c4823f79e52"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:log-checkpoint:v1",
+      "path": "json-schema/v1/log-checkpoint.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/log-checkpoint/1.0",
+      "source_sha256": "4b65fda7c5f8ccfc95ae8e881ce0bde24329f355f4f2d63ae94564c84444d12b"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/log-checkpoint-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/log-checkpoint-envelope/1.0",
+      "source_sha256": "1dd1756395c76dcf0206481e7fdf797326e9977fc8fc019e3e6ccfa794d22415"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/observed-state.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/observed-state/1.0",
+      "source_sha256": "b8905f3c52a3c79762e35d7f660ddfbd7f54d8b89b60568abd0bcdb12af22643"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/operation-response.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/operation-response/1.0",
+      "source_sha256": "755a3e65d245b8e5f62fb245ee253dd1cc83d9e66512e35cb076fa7a62827021"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/organization.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/organization/1.0",
+      "source_sha256": "ae4c025c7b1b591ef76856fd9d5978e931c32e1fb327671dea7c819f1f22ef5e"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:policy-activation:v1",
+      "path": "json-schema/v1/policy-activation.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-activation/1.0",
+      "source_sha256": "c1332cf9beb8f683fceb14bbc86e1d48e460ae5e4dc19ed8d4834d6923d90eaf"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/policy-activation-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-activation-envelope/1.0",
+      "source_sha256": "c43fc47b2c10253a14ad827f45ecda4fbeb95b796107f2c95dfa95349be305f2"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:policy-bundle:v1",
+      "path": "json-schema/v1/policy-bundle.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-bundle/1.0",
+      "source_sha256": "edd147b52d84368a3bfa1328a340df61ab8677d641b6b33308c3432558221ef4"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/policy-bundle-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-bundle-envelope/1.0",
+      "source_sha256": "b1d851fd7b8a11edeb2c38599adac0d0231b1a7c8836232f218899dccaaa68ab"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": "veraxiv:policy-decision:v1",
+      "path": "json-schema/v1/policy-decision.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-decision/1.0",
+      "source_sha256": "1be054fe693be5483ca1e227829875b25b6903be988a6ff37ab4688af7467618"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/policy-decision-envelope.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/policy-decision-envelope/1.0",
+      "source_sha256": "8d757a8a416552ebac4f41ab849beaf47e18d3044332a3c8ce6cc295da42d21f"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/postgres-normalization-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/postgres-normalization-request/1.0",
+      "source_sha256": "8add6c2652b21aff367312ae9afd726084268ebea652b0c370c05d5f13c836c7"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/principal.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/principal/1.0",
+      "source_sha256": "797d473636e4c8a2feed09e4651216506dbaae2f436bd25569cc32cd83e4345c"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/receipt-bundle.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/receipt-bundle/1.0",
+      "source_sha256": "c66516690434b0fbaab31fabbe6ac0363403c70dc7ef39c6a1d0e069b01adde2"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/receipt-bundle-v1-1.schema.json",
+      "release_version": "1.1",
+      "schema_id": "veraxiv://schemas/receipt-bundle/1.1",
+      "source_sha256": "7613d51a2edf94bc2554affd14bcbdcaecf57a66cf5e28413056ef9f81dbfb55"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/receipt-response.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/receipt-response/1.0",
+      "source_sha256": "f47b7ed9c62fa138f64adace28759d2fea49d5748253924787acc9b38cb2a0f5"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/reconciliation-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/reconciliation-result/1.0",
+      "source_sha256": "5f1881a3c81ee43ba48692f518a9acf9d55a2b690ccf5d773655b0236e0703b2"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/task-reference-request.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/task-reference-request/1.0",
+      "source_sha256": "ffe48cba200129acfb5ac272b3b58b2148053eeb5fcdb7b8d4880960a2d41113"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/task-reference-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/task-reference-result/1.0",
+      "source_sha256": "182531d5c8cd99e273b0b5ffb6a4dd33153fddf478de77aa40d01c6600be2352"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/tenant.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/tenant/1.0",
+      "source_sha256": "a6e7b660dcf4139000e7b1e7d071565771538d796bf30d8dc23784f15448eefa"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/verification-result.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/verification-result/1.0",
+      "source_sha256": "9366d5358eb75a0b9afc101e23125d131d730432d13f477a22249c30e9d9bf2d"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/verification-result-union.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/verification-result-union/1.0",
+      "source_sha256": "8db0c141de9eb2d9a2e2769454bd9d7d365922e1dd7bb1a134075a7e4773ef09"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/verification-result-v1-1.schema.json",
+      "release_version": "1.1",
+      "schema_id": "veraxiv://schemas/verification-result/1.1",
+      "source_sha256": "3e9d294f54daca89b82299d2befedcae495ee140d917371b51fcc04dbfe15afe"
+    },
+    {
+      "canonicalizer_profile": "RFC8785-Veraxiv-v1",
+      "domain": null,
+      "path": "json-schema/v1/workload-binding.schema.json",
+      "release_version": "1.0",
+      "schema_id": "veraxiv://schemas/workload-binding/1.0",
+      "source_sha256": "24c8bc3b0d48e9376978374dd0aea59df549f51dfda54d3e6f69eddcefa319a6"
+    }
+  ],
+  "semantic_profile": "Veraxiv-record-local-v1",
+  "semantic_rules_sha256": "f107484ef81e7d18c5ad5df9226cb07b0c26935ea128b4410f746b8f5f783851",
+  "status": "INITIAL_UNFROZEN_IMPLEMENTATION"
+}

@@ -1,0 +1,59 @@
+# Opt-in stdio host transport for the existing local tutorial agent.
+# Merge after compose.yaml and, for database tools, postgres-target.compose.yaml.
+# Host networking is explicit: loopback API validation remains unchanged.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_MCP: original-local-agent
+    volumes:
+      - local-mcp-issuer-sockets:/run/local-mcp-issuer
+
+  local-mcp-issuer:
+    profiles: [agent-hosts]
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21008:21008"
+    group_add: ["21046"]
+    command: [serve-mcp-issuer]
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - local-workload-issuer:/run/local-workload:ro
+      - local-mcp-issuer-sockets:/run/local-mcp-issuer
+    depends_on:
+      local-workload-init: {condition: service_completed_successfully}
+      local-delegation-provision: {condition: service_completed_successfully}
+    network_mode: none
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  local-mcp:
+    profiles: [agent-hosts]
+    image: veraxiv-mcp:0.1.0-local
+    build: {context: ../.., dockerfile: integrations/mcp/Dockerfile}
+    user: "21034:21034"
+    group_add: ["21046"]
+    environment:
+      VERAXIV_MCP_PROFILE: postgres
+      VERAXIV_ENDPOINT: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}
+      VERAXIV_ASSERTION_SOCKET: /run/local-mcp-issuer/issuer.sock
+      VERAXIV_ASSERTION_OWNER_UID: "21008"
+      VERAXIV_ASSERTION_SOCKET_GID: "21046"
+      VERAXIV_ASSERTION_QUERY_BIN: /usr/local/bin/veraxiv-assertion-query
+    volumes:
+      - local-mcp-issuer-sockets:/run/local-mcp-issuer:ro
+    depends_on:
+      local-mcp-issuer: {condition: service_started}
+      control: {condition: service_healthy}
+    network_mode: host
+    stdin_open: true
+    tty: false
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+
+volumes:
+  local-mcp-issuer-sockets:

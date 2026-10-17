@@ -1,0 +1,78 @@
+{
+  "$id": "veraxiv://schemas/receipt-bundle/1.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "action": {
+      "$ref": "veraxiv://schemas/action-intent/1.0"
+    },
+    "approvals": {
+      "items": {
+        "$ref": "veraxiv://schemas/approval-record-envelope/1.0"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "checkpoint": {
+      "$ref": "veraxiv://schemas/log-checkpoint-envelope/1.0"
+    },
+    "consistency": {
+      "$ref": "veraxiv://schemas/consistency-proof/1.0"
+    },
+    "decision": {
+      "$ref": "veraxiv://schemas/policy-decision-envelope/1.0"
+    },
+    "delegations": {
+      "items": {
+        "$ref": "veraxiv://schemas/delegation-grant-envelope/1.0"
+      },
+      "maxItems": 32,
+      "minItems": 0,
+      "type": "array"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "veraxiv://schemas/evidence-record-envelope/1.0"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "inclusion": {
+      "$ref": "veraxiv://schemas/inclusion-proof/1.0"
+    },
+    "key_history": {
+      "items": {
+        "$ref": "veraxiv://schemas/key-history/1.0"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "policy": {
+      "$ref": "veraxiv://schemas/policy-bundle-envelope/1.0"
+    },
+    "receipt": {
+      "$ref": "veraxiv://schemas/execution-receipt-envelope/1.0"
+    },
+    "schema_version": {
+      "const": "1.1"
+    },
+    "signal_evidence": {
+      "items": {
+        "$ref": "veraxiv://schemas/decision-signal-attestation/1.1"
+      },
+      "maxItems": 128,
+      "minItems": 0,
+      "type": "array"
+    }
+  },
+  "required": [
+    "receipt",
+    "schema_version"
+  ],
+  "title": "receipt-bundle-v1-1",
+  "type": "object"
+}

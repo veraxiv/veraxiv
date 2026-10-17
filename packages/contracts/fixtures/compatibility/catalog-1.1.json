@@ -1,0 +1,196 @@
+{
+  "provenance": "Synthetic v1.1 model round-trip inputs; no authority or integration evidence",
+  "samples": {
+    "decision-contract-v1-1": {
+      "answer_space": [
+        "binary"
+      ],
+      "budgets": {
+        "allowed_clock_skew_ms": 0,
+        "approval_ttl_ms": 1,
+        "convergence_deadline_ms": 1,
+        "decision_ttl_ms": 1,
+        "evidence_ttl_ms": 1,
+        "max_attempts": 1,
+        "provider_deadline_ms": 1,
+        "signal_ttl_ms": 1
+      },
+      "contract_id": "sample",
+      "contract_version": 1,
+      "dataset_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fallbacks": {
+        "provider_error": "DENY",
+        "schema_error": "DENY",
+        "timeout": "DENY",
+        "unknown": "DENY"
+      },
+      "input_schema_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "max_false_allow_rate": 0,
+      "max_p95_latency_ms": 1,
+      "minimum_evaluation_samples": 1,
+      "output_schema_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "privacy_mode": "LOCAL_ONLY",
+      "schema_version": "1.1",
+      "semantics": "sample",
+      "tenant_id": "sample"
+    },
+    "decision-signal-attestation-v1-1": {
+      "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action_id": "sample",
+      "contract_id": "sample",
+      "contract_package_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "input_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "issued_at": "2026-10-06T00:00:00.000Z",
+      "lifecycle_evidence": {
+        "envelope": {
+          "payload": {
+            "algorithm": "Ed25519",
+            "contract_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "contract_id": "sample",
+            "contract_semantic_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "contract_version": 1,
+            "dataset_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dataset_id": "sample",
+            "dataset_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dataset_version": 1,
+            "evaluation_kind": "OFFLINE_EVALUATION",
+            "issued_at": "2026-10-06T00:00:00.000Z",
+            "issuer": "sample",
+            "key_id": "sample",
+            "kind": "decision-evaluation",
+            "provider_id": "sample",
+            "provider_model": "sample",
+            "provider_version": "sample",
+            "qualification_pass": false,
+            "report_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sample_count": 1,
+            "schema_version": "1.0",
+            "tenant_id": "sample"
+          },
+          "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "report": {},
+        "report_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "transition": {
+          "from_lifecycle": "CANARY",
+          "to_lifecycle": "ACTIVE"
+        }
+      },
+      "lifecycle_evidence_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provider_id": "sample",
+      "provider_model": "sample",
+      "provider_version": "sample",
+      "schema_version": "1.1",
+      "signal": {
+        "attempts": [
+          {
+            "attempt": 1,
+            "completed_at": "2026-10-06T00:00:00.000Z",
+            "outcome": "received",
+            "started_at": "2026-10-06T00:00:00.000Z"
+          }
+        ],
+        "contract": {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "sample"
+        },
+        "contract_version": 1,
+        "created_at": "2026-10-06T00:00:00.000Z",
+        "expires_at": "2026-10-07T00:00:00.000Z",
+        "input_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "provider_id": "sample",
+        "provider_model": "sample",
+        "provider_version": "sample",
+        "schema_version": "1.1",
+        "signal_id": "sample",
+        "tenant_id": "sample",
+        "value": {
+          "type": "binary",
+          "value": false
+        },
+        "verification_state": "unverified"
+      },
+      "signal_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "signal_id": "sample",
+      "tenant_id": "sample"
+    },
+    "decision-signal-v1-1": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "completed_at": "2026-10-06T00:00:00.000Z",
+          "outcome": "received",
+          "started_at": "2026-10-06T00:00:00.000Z"
+        }
+      ],
+      "contract": {
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "sample"
+      },
+      "contract_version": 1,
+      "created_at": "2026-10-06T00:00:00.000Z",
+      "expires_at": "2026-10-07T00:00:00.000Z",
+      "input_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provider_id": "sample",
+      "provider_model": "sample",
+      "provider_version": "sample",
+      "schema_version": "1.1",
+      "signal_id": "sample",
+      "tenant_id": "sample",
+      "value": {
+        "type": "binary",
+        "value": false
+      },
+      "verification_state": "unverified"
+    },
+    "receipt-bundle-v1-1": {
+      "receipt": {
+        "payload": {
+          "action_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action_id": "sample",
+          "actual_capability": "L0",
+          "adapter_id": "sample",
+          "adapter_version": "sample",
+          "algorithm": "Ed25519",
+          "approval_refs": [],
+          "assurance": "OBSERVE_ONLY",
+          "decision_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "decision_id": "sample",
+          "delegation_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "delegation_refs": [],
+          "evidence_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "execution_status": "NOT_STARTED",
+          "issued_at": "2026-10-06T00:00:00.000Z",
+          "issuer": "sample",
+          "key_id": "sample",
+          "kind": "execution-receipt",
+          "policy_bundle_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "principal_id": "sample",
+          "reason_codes": [],
+          "receipt_id": "sample",
+          "reconciliation_status": "NOT_STARTED",
+          "schema_version": "1.0",
+          "tenant_id": "sample"
+        },
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "schema_version": "1.1"
+    },
+    "verification-result-v1-1": {
+      "checks": {
+        "action_digest": "PASS",
+        "evidence_root": "PASS",
+        "issuer_at_issuance": "PASS",
+        "policy_digest": "PASS",
+        "schema": "PASS",
+        "signals": "PASS",
+        "signature": "PASS",
+        "transparency": "PASS"
+      },
+      "diagnostic_codes": [],
+      "schema_version": "1.1",
+      "status": "VERIFIED_UNDER_POLICY"
+    }
+  }
+}

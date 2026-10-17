@@ -1,0 +1,12 @@
+import {test,after} from 'node:test';import assert from 'node:assert/strict';import{mkdtempSync,writeFileSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';import{runtimeProfiles}from'../dist/runtime-configuration-native.js';
+// Transport fixture only; real Rust profile validation is exercised locally.
+const dir=mkdtempSync(join(tmpdir(),'runtime-profile-transport-')),saved={};for(const k of ['VERAXIV_RUNTIME_PROFILE_CONFIG','VERAXIV_RUNTIME_CONFIGURATION_REQUEST_BIN'])saved[k]=process.env[k];
+const bin=join(dir,'check');writeFileSync(bin,`#!/usr/bin/env node
+const fs=require('node:fs');if(!fs.fstatSync(0).isCharacterDevice())process.exit(9);const p=JSON.parse(fs.readFileSync(process.argv[2]));if(p.fail)process.exit(1);process.stdout.write(JSON.stringify({profile:p,profile_digest:p.bad?'invalid':'sha256:'+'a'.repeat(64)}));`,{mode:0o700});process.env.VERAXIV_RUNTIME_CONFIGURATION_REQUEST_BIN=bin;process.env.VERAXIV_RUNTIME_PROFILE_CONFIG=join(dir,'catalog.json');
+function catalog(profiles){writeFileSync(process.env.VERAXIV_RUNTIME_PROFILE_CONFIG,JSON.stringify({tenant_id:'tenant-a',profiles}),{mode:0o600});}
+after(()=>{rmSync(dir,{recursive:true,force:true});for(const[k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+test('profile-only subprocess receives no stdin pipe and its closed output is accepted',async()=>{catalog([{tenant_id:'tenant-a',profile_id:'profile-a'}]);assert.equal((await runtimeProfiles('tenant-a'))[0].profile.profile_id,'profile-a');});
+test('profile subprocess failure stays unavailable',async()=>{catalog([{tenant_id:'tenant-a',profile_id:'profile-a',fail:true}]);await assert.rejects(runtimeProfiles('tenant-a'),{message:'RUNTIME_CONFIGURATION_UNVERIFIED'});});
+test('substituted tenant in subprocess output is rejected',async()=>{catalog([{tenant_id:'tenant-b',profile_id:'profile-a'}]);await assert.rejects(runtimeProfiles('tenant-a'),{message:'RUNTIME_CONFIGURATION_UNVERIFIED'});});
+test('duplicate profile output is rejected',async()=>{catalog([{tenant_id:'tenant-a',profile_id:'profile-a'},{tenant_id:'tenant-a',profile_id:'profile-a'}]);await assert.rejects(runtimeProfiles('tenant-a'),{message:'RUNTIME_CONFIGURATION_UNVERIFIED'});});
+test('invalid digest output is rejected',async()=>{catalog([{tenant_id:'tenant-a',profile_id:'profile-a',bad:true}]);await assert.rejects(runtimeProfiles('tenant-a'),{message:'RUNTIME_CONFIGURATION_UNVERIFIED'});});

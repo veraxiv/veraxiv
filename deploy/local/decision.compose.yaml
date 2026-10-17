@@ -1,0 +1,111 @@
+# Opt-in local Jev worker. The development issuer stays outside the worker.
+# Registration, protected desired settings and qualification remain explicit.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_DECISION_WORKER: typesafe-jev-1.13.0
+      VERAXIV_LOCAL_DECISION_CREDENTIAL_SOURCE: /run/operator-decision/provider-token
+      VERAXIV_LOCAL_RUNTIME_PROFILE_SOURCE: /run/operator-decision/catalog.json
+      VERAXIV_LOCAL_RUNTIME_WORKLOAD_UIDS: "21003"
+    volumes:
+      - ${VERAXIV_DECISION_OPERATOR_DIRECTORY:?supply private local Jev directory}:/run/operator-decision:ro
+      - local-decision-configuration:/run/local-decision-config
+      - local-decision-issuer-sockets:/run/local-decision-issuer
+
+  local-decision-provision:
+    profiles: [local-decision]
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21001:21001"
+    group_add: ["21000"]
+    command: [provision-decision-worker]
+    environment: {VERAXIV_LOCAL_BOOTSTRAP: development-only}
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin:ro
+    depends_on:
+      local-workload-provision: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  local-decision-issuer:
+    profiles: [local-decision]
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21008:21008"
+    group_add: ["21041"]
+    command: [serve-decision-issuer]
+    environment: {VERAXIV_LOCAL_BOOTSTRAP: development-only}
+    volumes:
+      - local-workload-issuer:/run/local-workload:ro
+      - local-decision-issuer-sockets:/run/local-decision-issuer
+    depends_on:
+      local-decision-provision: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  decision-layout:
+    profiles: [local-decision]
+    image: veraxiv-decision-worker:0.1.0-local
+    build: {context: ../.., dockerfile: integrations/Dockerfile.isolated, args: {MODULE: decision, BINARY: ./cmd/veraxiv-decision-worker}}
+    user: "0:0"
+    command: [initialize, /states/decision, "21003", "21003", "0700", /sockets/decision, "21003", "21003", "0700"]
+    volumes: ["local-decision-state:/states/decision", "local-decision-sockets:/sockets/decision"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  decision-worker:
+    profiles: [local-decision]
+    image: veraxiv-decision-worker:0.1.0-local
+    build: {context: ../.., dockerfile: integrations/Dockerfile.isolated, args: {MODULE: decision, BINARY: ./cmd/veraxiv-decision-worker}}
+    user: "21003:21003"
+    group_add: ["21010", "21041"]
+    environment: {VERAXIV_RUNTIME_MODE: LOCAL_SANDBOX}
+    volumes:
+      - local-decision-configuration:/run/secrets:ro
+      - local-decision-issuer-sockets:/run/local-decision-issuer:ro
+      - local-decision-state:/var/lib/veraxiv/service
+      - local-decision-sockets:/run/decision-worker
+      - identity-workload-sockets:/run/identity-workload:ro
+    depends_on:
+      identity: {condition: service_healthy}
+      decision-layout: {condition: service_completed_successfully}
+      local-decision-issuer: {condition: service_started}
+    networks: [decision-providers]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Start explicitly after desired settings exist. Startup failure is honest;
+    # no restart loop substitutes for an operator configuration result.
+    restart: "no"
+
+  control:
+    environment:
+      VERAXIV_RUNTIME_CONFIGURATION_ENABLED: "true"
+      VERAXIV_RUNTIME_PROFILE_CONFIG: /run/control-config/runtime-profiles.json
+      VERAXIV_RUNTIME_CONFIGURATION_TRUST_CONFIG: /run/control-config/runtime-configuration-trust.json
+      VERAXIV_RUNTIME_CONFIGURATION_REQUEST_BIN: /usr/local/bin/veraxiv-runtime-configuration-request
+      VERAXIV_RUNTIME_CONFIGURATION_CHECK_BIN: /usr/local/bin/veraxiv-runtime-configuration-check
+
+  gateway:
+    volumes:
+      - local-decision-sockets:/run/decision-worker:ro
+
+networks:
+  decision-providers:
+    driver: bridge
+volumes:
+  local-decision-configuration:
+  local-decision-issuer-sockets:
+  local-decision-state:
+  local-decision-sockets:

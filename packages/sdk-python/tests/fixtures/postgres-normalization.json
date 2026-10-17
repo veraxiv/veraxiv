@@ -1,0 +1,52 @@
+{
+  "provenance": "Synthetic SDK HTTP contract fixture, not native identity, SQL execution, approval or provider evidence",
+  "request": {
+    "idempotency_key": "normalize-1",
+    "native_request": {
+      "sql": "DELETE FROM app.sessions WHERE id=1"
+    },
+    "delegation_chain": [
+      {
+        "id": "grant-1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "task_refs": [],
+    "artifact_refs": [],
+    "context_refs": []
+  },
+  "response": {
+    "schema_version": "1.0",
+    "proposal": {
+      "schema_version": "1.0",
+      "action_type": "database.write",
+      "normalizer_id": "postgres-destructive-sql",
+      "normalizer_version": "1.0",
+      "resource": {
+        "provider": "postgres",
+        "type": "database_table",
+        "id": "app.sessions",
+        "database": "prod",
+        "schema": "app",
+        "table": "sessions",
+        "environment": "production"
+      },
+      "parameters": {
+        "operation": "delete_rows",
+        "request_digest": "sha256:5e8190903e077ca4dd7f7863e9fd67a0410a48844e8a24df7d2e2c8a19dd8b1a",
+        "predicate_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_state_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "delegation_chain": [
+        {
+          "id": "grant-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "task_refs": [],
+      "artifact_refs": [],
+      "context_refs": [],
+      "idempotency_key": "normalize-1"
+    }
+  }
+}

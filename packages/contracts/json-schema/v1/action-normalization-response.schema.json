@@ -1,0 +1,20 @@
+{
+  "$id": "veraxiv://schemas/action-normalization-response/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "proposal": {
+      "$ref": "veraxiv://schemas/action-proposal/1.0"
+    },
+    "schema_version": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "proposal",
+    "schema_version"
+  ],
+  "title": "action-normalization-response",
+  "type": "object"
+}

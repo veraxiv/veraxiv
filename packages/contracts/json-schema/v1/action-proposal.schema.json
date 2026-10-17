@@ -1,0 +1,1330 @@
+{
+  "$id": "veraxiv://schemas/action-proposal/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "agent_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_instance_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "agent_instance_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 256,
+      "properties": {
+        "action_type": {
+          "const": "local.conformance"
+        },
+        "agent_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "agent_instance_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "delegation_chain": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "normalizer_id": {
+          "const": "local-conformance"
+        },
+        "normalizer_version": {
+          "const": "1.0"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "content_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content_digest"
+          ],
+          "type": "object"
+        },
+        "principal_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "resource": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "environment": {
+              "const": "sandbox"
+            },
+            "id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "provider": {
+              "const": "local"
+            },
+            "type": {
+              "const": "conformance"
+            }
+          },
+          "required": [
+            "environment",
+            "id",
+            "provider",
+            "type"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "task_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_type",
+        "artifact_refs",
+        "context_refs",
+        "delegation_chain",
+        "idempotency_key",
+        "normalizer_id",
+        "normalizer_version",
+        "parameters",
+        "resource",
+        "schema_version",
+        "task_refs"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "agent_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_instance_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "agent_instance_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 256,
+      "properties": {
+        "action_type": {
+          "const": "iam.role.grant"
+        },
+        "agent_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "agent_instance_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "delegation_chain": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "normalizer_id": {
+          "const": "aws-iam-role-grant"
+        },
+        "normalizer_version": {
+          "const": "1.0"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "permissions": {
+              "items": {
+                "maxLength": 192,
+                "minLength": 3,
+                "pattern": "^[A-Za-z0-9-]+:[A-Za-z0-9*?]+$",
+                "type": "string"
+              },
+              "maxItems": 256,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "principal_arn": {
+              "maxLength": 2048,
+              "minLength": 20,
+              "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+              "type": "string"
+            },
+            "request_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "resource_arns": {
+              "items": {
+                "maxLength": 2048,
+                "minLength": 20,
+                "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+                "type": "string"
+              },
+              "maxItems": 256,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "target_state_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "permissions",
+            "principal_arn",
+            "request_digest",
+            "resource_arns",
+            "target_state_digest"
+          ],
+          "type": "object"
+        },
+        "principal_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "resource": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "environment": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "provider": {
+              "const": "aws"
+            },
+            "role_arn": {
+              "maxLength": 2048,
+              "minLength": 20,
+              "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+              "type": "string"
+            },
+            "type": {
+              "const": "iam_role"
+            }
+          },
+          "required": [
+            "environment",
+            "id",
+            "provider",
+            "role_arn",
+            "type"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "task_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_type",
+        "artifact_refs",
+        "context_refs",
+        "delegation_chain",
+        "idempotency_key",
+        "normalizer_id",
+        "normalizer_version",
+        "parameters",
+        "resource",
+        "schema_version",
+        "task_refs"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "agent_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_instance_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "agent_instance_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 256,
+      "properties": {
+        "action_type": {
+          "const": "database.delete"
+        },
+        "agent_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "agent_instance_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "delegation_chain": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "normalizer_id": {
+          "const": "postgres-destructive-sql"
+        },
+        "normalizer_version": {
+          "const": "1.0"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "operation": {
+              "const": "drop_table"
+            },
+            "request_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "target_state_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "request_digest",
+            "target_state_digest"
+          ],
+          "type": "object"
+        },
+        "principal_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "resource": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "database": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "environment": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "provider": {
+              "const": "postgres"
+            },
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "table": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "type": {
+              "const": "database_table"
+            }
+          },
+          "required": [
+            "database",
+            "environment",
+            "id",
+            "provider",
+            "schema",
+            "table",
+            "type"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "task_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_type",
+        "artifact_refs",
+        "context_refs",
+        "delegation_chain",
+        "idempotency_key",
+        "normalizer_id",
+        "normalizer_version",
+        "parameters",
+        "resource",
+        "schema_version",
+        "task_refs"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "agent_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_instance_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "agent_instance_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 256,
+      "properties": {
+        "action_type": {
+          "const": "database.write"
+        },
+        "agent_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "agent_instance_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "delegation_chain": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "normalizer_id": {
+          "const": "postgres-destructive-sql"
+        },
+        "normalizer_version": {
+          "const": "1.0"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "operation": {
+              "const": "delete_rows"
+            },
+            "predicate_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "request_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "target_state_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "predicate_digest",
+            "request_digest",
+            "target_state_digest"
+          ],
+          "type": "object"
+        },
+        "principal_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "resource": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "database": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "environment": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "provider": {
+              "const": "postgres"
+            },
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "table": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "type": {
+              "const": "database_table"
+            }
+          },
+          "required": [
+            "database",
+            "environment",
+            "id",
+            "provider",
+            "schema",
+            "table",
+            "type"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "task_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_type",
+        "artifact_refs",
+        "context_refs",
+        "delegation_chain",
+        "idempotency_key",
+        "normalizer_id",
+        "normalizer_version",
+        "parameters",
+        "resource",
+        "schema_version",
+        "task_refs"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "agent_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_instance_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "agent_instance_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "agent_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 256,
+      "properties": {
+        "action_type": {
+          "const": "secret.read"
+        },
+        "agent_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "agent_instance_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "artifact_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        },
+        "delegation_chain": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "normalizer_id": {
+          "const": "native-application-secret-read"
+        },
+        "normalizer_version": {
+          "const": "1.0"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "data_class": {
+              "const": "APPLICATION_DATA"
+            },
+            "delivery_mode": {
+              "const": "ORIGINAL_WORKLOAD_ONCE"
+            },
+            "object_digest": {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "purpose": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "recipient_principal_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "source_configuration_reference": {
+              "maxLength": 83,
+              "minLength": 83,
+              "pattern": "^application-secret-[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "version_id": {
+              "pattern": "^sv-[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "data_class",
+            "delivery_mode",
+            "object_digest",
+            "purpose",
+            "recipient_principal_id",
+            "source_configuration_reference",
+            "version_id"
+          ],
+          "type": "object"
+        },
+        "principal_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "resource": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "environment": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "namespace": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "provider": {
+              "const": "veraxiv_private"
+            },
+            "secret_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "type": {
+              "const": "application_secret"
+            }
+          },
+          "required": [
+            "environment",
+            "namespace",
+            "provider",
+            "secret_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "task_refs": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 256,
+            "properties": {
+              "digest": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "digest",
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_type",
+        "artifact_refs",
+        "context_refs",
+        "delegation_chain",
+        "idempotency_key",
+        "normalizer_id",
+        "normalizer_version",
+        "parameters",
+        "resource",
+        "schema_version",
+        "task_refs"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "action-proposal"
+}

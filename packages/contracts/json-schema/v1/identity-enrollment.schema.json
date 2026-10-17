@@ -1,0 +1,60 @@
+{
+  "$id": "veraxiv://schemas/identity-enrollment/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "agent": {
+      "$ref": "veraxiv://schemas/agent-identity/1.0"
+    },
+    "binding": {
+      "$ref": "veraxiv://schemas/workload-binding/1.0"
+    },
+    "expected_generation": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "idempotency_key": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "instance": {
+      "$ref": "veraxiv://schemas/agent-instance/1.0"
+    },
+    "organization": {
+      "$ref": "veraxiv://schemas/organization/1.0"
+    },
+    "owner": {
+      "$ref": "veraxiv://schemas/principal/1.0"
+    },
+    "principal": {
+      "$ref": "veraxiv://schemas/principal/1.0"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "agent",
+    "binding",
+    "expected_generation",
+    "idempotency_key",
+    "instance",
+    "organization",
+    "owner",
+    "principal",
+    "schema_version",
+    "tenant_id"
+  ],
+  "title": "identity-enrollment",
+  "type": "object"
+}

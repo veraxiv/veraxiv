@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veraxiv"
+version = "0.1.0"
+description = "Veraxiv Python client SDK (unpublished development package)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.setuptools]
+packages = ["veraxiv", "veraxiv.contracts"]
+
+[tool.setuptools.package-data]
+"veraxiv.contracts" = ["catalog.json"]

@@ -1,0 +1,379 @@
+{
+  "$id": "veraxiv://schemas/delegation-root-authority/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "allow_redelegation": {
+      "type": "boolean"
+    },
+    "authority_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "installed_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "issuer_principal_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "max_depth": {
+      "maximum": 32,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "max_uses": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "not_before": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "organization_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "scope": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "actions": {
+          "items": {
+            "enum": [
+              "local.conformance",
+              "iam.role.grant",
+              "database.delete",
+              "database.write",
+              "secret.read"
+            ],
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "constraints": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "maxProperties": 256,
+                "properties": {
+                  "field": {
+                    "enum": [
+                      "action_type",
+                      "resource_id",
+                      "task_id",
+                      "environment",
+                      "region"
+                    ],
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "set"
+                  },
+                  "values": {
+                    "items": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 1024,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "field",
+                  "type",
+                  "values"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "maxProperties": 256,
+                "properties": {
+                  "permissions": {
+                    "items": {
+                      "maxLength": 192,
+                      "minLength": 3,
+                      "pattern": "^[A-Za-z0-9-]+:[A-Za-z0-9*?]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "principal_arns": {
+                    "items": {
+                      "maxLength": 2048,
+                      "minLength": 20,
+                      "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "resource_arns": {
+                    "items": {
+                      "maxLength": 2048,
+                      "minLength": 20,
+                      "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "role_arns": {
+                    "items": {
+                      "maxLength": 2048,
+                      "minLength": 20,
+                      "pattern": "^arn:(aws|aws-us-gov|aws-cn):[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[-A-Za-z0-9._:/*?]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "type": {
+                    "const": "iam_grant"
+                  }
+                },
+                "required": [
+                  "permissions",
+                  "principal_arns",
+                  "resource_arns",
+                  "role_arns",
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "maxProperties": 256,
+                "properties": {
+                  "field": {
+                    "enum": [
+                      "spend_minor_units",
+                      "mutation_count",
+                      "uses"
+                    ],
+                    "type": "string"
+                  },
+                  "maximum": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minimum": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "integer_range"
+                  }
+                },
+                "required": [
+                  "field",
+                  "maximum",
+                  "minimum",
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "maxProperties": 256,
+                "properties": {
+                  "evidence_type": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                    "type": "string"
+                  },
+                  "trust_classes": {
+                    "items": {
+                      "enum": [
+                        "first_party_observed",
+                        "third_party_signed",
+                        "third_party_unsigned",
+                        "agent_asserted",
+                        "human_asserted"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 1024,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "type": {
+                    "const": "required_evidence"
+                  }
+                },
+                "required": [
+                  "evidence_type",
+                  "trust_classes",
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "maxProperties": 256,
+                "properties": {
+                  "purposes": {
+                    "items": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 128,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "recipient_principal_ids": {
+                    "items": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 128,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "type": {
+                    "const": "secret_read"
+                  },
+                  "version_ids": {
+                    "items": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 128,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "purposes",
+                  "recipient_principal_ids",
+                  "type",
+                  "version_ids"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        },
+        "environments": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "resources": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "tasks": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "actions",
+        "constraints",
+        "environments",
+        "resources",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "allow_redelegation",
+    "authority_id",
+    "expires_at",
+    "installed_at",
+    "issuer_principal_id",
+    "max_depth",
+    "max_uses",
+    "not_before",
+    "organization_id",
+    "schema_version",
+    "scope",
+    "tenant_id"
+  ],
+  "title": "delegation-root-authority",
+  "type": "object"
+}

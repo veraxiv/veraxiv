@@ -1,0 +1,53 @@
+{
+  "provenance": "Node crypto/OpenSSL independently generated signatures. Public test seeds only; no execution authority. P256 signature is frozen, regeneration is intentionally nondeterministic.",
+  "vectors": [
+    {
+      "algorithm": "Ed25519",
+      "public_test_seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "canonical": "{\"algorithm\":\"Ed25519\",\"issued_at\":\"2026-10-06T00:00:00.000Z\",\"issuer\":\"fixture-log\",\"key_id\":\"public-test-Ed25519\",\"kind\":\"log-checkpoint\",\"log_id\":\"fixture-log\",\"root_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"schema_version\":\"1.0\",\"tenant_id\":\"fixture-tenant\",\"timestamp\":\"2026-10-06T00:00:00.000Z\",\"tree_size\":0}",
+      "message_hex": "766572617869763a6c6f672d636865636b706f696e743a7631007b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31302d30365430303a30303a30302e3030305a222c22697373756572223a22666978747572652d6c6f67222c226b65795f6964223a227075626c69632d746573742d45643235353139222c226b696e64223a226c6f672d636865636b706f696e74222c226c6f675f6964223a22666978747572652d6c6f67222c22726f6f745f68617368223a227368613235363a65336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535222c22736368656d615f76657273696f6e223a22312e30222c2274656e616e745f6964223a22666978747572652d74656e616e74222c2274696d657374616d70223a22323032362d31302d30365430303a30303a30302e3030305a222c22747265655f73697a65223a307d",
+      "object_digest": "sha256:8032531fb6e3a1a11c247255f8cee7504f05757968f2e7c7d1bc46e0dbe80ac6",
+      "envelope": {
+        "payload": {
+          "schema_version": "1.0",
+          "tenant_id": "fixture-tenant",
+          "kind": "log-checkpoint",
+          "issuer": "fixture-log",
+          "algorithm": "Ed25519",
+          "key_id": "public-test-Ed25519",
+          "issued_at": "2026-10-06T00:00:00.000Z",
+          "timestamp": "2026-10-06T00:00:00.000Z",
+          "log_id": "fixture-log",
+          "tree_size": 0,
+          "root_hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "signature": "tr_CWXgLeTfUpuH1jfaKrJU9JqRlJvZZnpblhC-dtvFYXLU1mT9pZRN_EoWEV7-ljtbeP_ooSsCR04aWJui5DQ"
+      }
+    },
+    {
+      "algorithm": "P256",
+      "public_test_seed": "0909090909090909090909090909090909090909090909090909090909090909",
+      "public_key": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQ",
+      "canonical": "{\"algorithm\":\"P256\",\"issued_at\":\"2026-10-06T00:00:00.000Z\",\"issuer\":\"fixture-log\",\"key_id\":\"public-test-P256\",\"kind\":\"log-checkpoint\",\"log_id\":\"fixture-log\",\"root_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"schema_version\":\"1.0\",\"tenant_id\":\"fixture-tenant\",\"timestamp\":\"2026-10-06T00:00:00.000Z\",\"tree_size\":0}",
+      "message_hex": "766572617869763a6c6f672d636865636b706f696e743a7631007b22616c676f726974686d223a2250323536222c226973737565645f6174223a22323032362d31302d30365430303a30303a30302e3030305a222c22697373756572223a22666978747572652d6c6f67222c226b65795f6964223a227075626c69632d746573742d50323536222c226b696e64223a226c6f672d636865636b706f696e74222c226c6f675f6964223a22666978747572652d6c6f67222c22726f6f745f68617368223a227368613235363a65336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535222c22736368656d615f76657273696f6e223a22312e30222c2274656e616e745f6964223a22666978747572652d74656e616e74222c2274696d657374616d70223a22323032362d31302d30365430303a30303a30302e3030305a222c22747265655f73697a65223a307d",
+      "object_digest": "sha256:f5fe89e077f4d757a5bcf4a660f145f203de9771c93da6954a57ec91ad6a5326",
+      "envelope": {
+        "payload": {
+          "schema_version": "1.0",
+          "tenant_id": "fixture-tenant",
+          "kind": "log-checkpoint",
+          "issuer": "fixture-log",
+          "algorithm": "P256",
+          "key_id": "public-test-P256",
+          "issued_at": "2026-10-06T00:00:00.000Z",
+          "timestamp": "2026-10-06T00:00:00.000Z",
+          "log_id": "fixture-log",
+          "tree_size": 0,
+          "root_hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "signature": "vpuVG0kiMjFx4_o5gDJCQTdjfuTjWrk8HCyBpWbzPedfZqgQid00WMrEYUrNAKJEB1lEs_M0QnTwHsCxls7E4g"
+      }
+    }
+  ]
+}
