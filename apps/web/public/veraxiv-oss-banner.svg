@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" fill="none">
   <rect width="1200" height="700" fill="#151719"/>
+  <g transform="translate(70 38) scale(1.5)">
+    <path d="M3 5h8l5 15 5-15h8L16 29Z" fill="#F3F3F0"/>
+    <path d="m13 5 3 9 3-9Z" fill="#E64C38"/>
+  </g>
+  <text x="126" y="74" fill="#F3F3F0" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="600" letter-spacing="-1.2">veraxiv</text>
+  <text x="128" y="99" fill="#A5A7A9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="1.2">AUTHORITY FOR AUTONOMOUS SYSTEMS</text>
   <g stroke="#3A3D40" stroke-width="2"><path d="M170 350H1030"/><path d="M170 350V170h190v180M360 350V530h190V350M550 350V170h190v180M740 350V530h190V350M930 350V260h100"/></g>
   <path d="M170 350H1030" stroke="#E64C38" stroke-width="4" stroke-dasharray="13 17"/>
   <g fill="#1C1F21" stroke="#686D70" stroke-width="2">

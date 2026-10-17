@@ -44,26 +44,26 @@
     },
     {
       "path": "apps/web/app/globals.css",
-      "bytes": 63271,
-      "sha256": "f6db961382dfdd1afa1c55a94fd5d0192218186b1886ad3f7de70e3f28fe7318",
+      "bytes": 62963,
+      "sha256": "84db5b683ec77d15e9e52411fab4894b02742eff62e006f847e19cf376c24d5b",
       "mode": "0644"
     },
     {
       "path": "apps/web/app/layout.tsx",
-      "bytes": 558,
-      "sha256": "694aa7a09ba9d867ca7fcf71f41113b964379561742b1f96575338967faa8d4d",
+      "bytes": 609,
+      "sha256": "337c3cb50e12dc3122544599d5dc192a6ed60b585e6f4a9a7bff6302f3df8dcc",
       "mode": "0644"
     },
     {
       "path": "apps/web/app/oss-console.tsx",
-      "bytes": 5345,
-      "sha256": "4b94c95e9d704a9a01c7f6b018d47321d3046fb8c5c73f07061b11b9ae0fd789",
+      "bytes": 5478,
+      "sha256": "9f3029bc19b857e0a1ae38981502186a9b2dd934f2cab5e09e87a82b61b91809",
       "mode": "0644"
     },
     {
       "path": "apps/web/app/oss-site.tsx",
-      "bytes": 11731,
-      "sha256": "1940c6e909bad9cc323dc39dedd56646672d76796d6a8a190705129ebf3aae84",
+      "bytes": 11754,
+      "sha256": "85e03e7099a99ad9ade5ecc9361a00c245875d1e2a79f85f7eed2f2b7126caa8",
       "mode": "0644"
     },
     {
@@ -116,8 +116,8 @@
     },
     {
       "path": "apps/web/public/veraxiv-oss-banner.svg",
-      "bytes": 2047,
-      "sha256": "feef28762bce76102bf1bba8c114214f4f159c2a4ec0c496d6f8845c574a80cd",
+      "bytes": 2529,
+      "sha256": "e02b289b7021ba4e135c3147e2dfe97ac9991d3e192d11a403c2cb73d6f33d9a",
       "mode": "0644"
     },
     {
@@ -3452,8 +3452,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 8014,
-      "sha256": "8e8fd8855994aac0aa9e1049221428e104b121d8953d2d3a38d5ce4eeb82c58e",
+      "bytes": 7869,
+      "sha256": "0b797a872782984b4f0562231131572794bf6c07bcc9f8b02eaa90cbb6df5500",
       "mode": "0644"
     },
     {

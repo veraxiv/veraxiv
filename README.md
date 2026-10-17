@@ -1,6 +1,10 @@
-# Veraxiv Open Core
+# Veraxiv
 
-**Local, self-hosted authority for consequential AI-agent actions.**
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2563a6.svg)](LICENSE)
+![Run locally with Docker Compose](https://img.shields.io/badge/run%20locally-Docker%20Compose-2496ED?logo=docker&logoColor=white)
+![Development snapshot: 0.1.0-dev](https://img.shields.io/badge/version-0.1.0--dev-e64c38)
+
+**Authority for autonomous systems.**
 
 ![Veraxiv: identity, delegation, deterministic policy, approval, local execution, and verified evidence](apps/web/public/veraxiv-oss-banner.svg)
 
@@ -8,7 +12,7 @@
 
 Veraxiv sits between an agent and a protected action. It checks who is acting, the full delegation chain, the exact requested change, deterministic policy, required human approval, and observed target state. The action runs through a managed adapter, and the result is recorded as evidence that another system can verify.
 
-This repository is the self-hosted local edition. It includes the web console, control API, local identity and policy services, SDKs, MCP client, and a PostgreSQL demonstration target. The product can be built and run locally in Docker. Hosted deployment and external customer action-target adapters are outside this repository.
+This repository provides a self-hosted local product: the web console, control API, identity and policy services, SDKs, MCP client, and a PostgreSQL demonstration target. Build and run it locally with Docker Compose.
 
 <p align="center"><a href="https://github.com/franciscohumarang/veraxiv">Source</a> · <a href="INSTALL.md">Install</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CAPABILITIES.md">Capabilities and status</a></p>
 
@@ -101,9 +105,7 @@ Decision models can return bounded signals when explicitly configured. A determi
 
 ## Scope
 
-This is a local-only development snapshot. It does not include hosted deployment, billing, or external customer action-target adapters. External target credentials and production cloud configuration are not included. No hosted service availability, compliance certification, or production qualification is claimed. The packaging boundary and its relationship to the PRD are recorded in the [local edition ADR](adr/resolved/ADR-OSS-LOCAL-EDITION.md).
-
-The full commercial hosted and enterprise solutions are maintained separately. This repository documents and builds the local self-hosted product only.
+This repository contains Veraxiv's self-hosted local product and a PostgreSQL demonstration target. No compliance certification or production qualification is claimed. The packaging boundary and its relationship to the PRD are recorded in the [local edition ADR](adr/resolved/ADR-OSS-LOCAL-EDITION.md).
 
 ## Documentation
 
@@ -119,4 +121,4 @@ The full commercial hosted and enterprise solutions are maintained separately. T
 
 ## License
 
-Veraxiv Open Core is licensed under Apache-2.0. Third-party components retain their own licenses. See [LICENSE](LICENSE).
+Veraxiv is licensed under Apache-2.0. Third-party components retain their own licenses. See [LICENSE](LICENSE).

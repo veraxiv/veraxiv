@@ -45,7 +45,7 @@ export function OpenSourceConsole() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  return <main className="oss-console-page"><header className="oss-console-top"><a className="oss-brand" href="/"><span className="oss-mark"/>Veraxiv<span className="oss-open">LOCAL CONSOLE</span></a><nav><a href="/">Overview</a><a href="/docs">Documentation</a></nav></header>
+  return <main className="oss-console-page"><header className="oss-console-top"><a className="oss-brand" href="/" aria-label="Veraxiv home"><svg viewBox="0 0 32 32" className="oss-mark" aria-hidden="true"><path d="M3 5h8l5 15 5-15h8L16 29Z" fill="currentColor"/><path d="m13 5 3 9 3-9Z" fill="#e64c38"/></svg><span>veraxiv</span></a><nav><a href="/">Overview</a><a href="/docs">Documentation</a></nav></header>
     <section className="oss-console-heading"><div><p className="oss-kicker"><span/>SELF-HOSTED INSTALLATION</p><h1>Authority<br/><em>in view.</em></h1><p>Inspect current policies, agent actions, approvals, and evidence from your local Veraxiv installation.</p></div><div className="oss-console-actions">{!session&&<a className="oss-button" href="/auth/oidc/start">Sign in <span aria-hidden="true">↗</span></a>}<button className="oss-button subtle" type="button" disabled={busy} onClick={()=>void refresh()}>{busy?'Refreshing…':'Refresh records'}</button></div></section>
     <div className="oss-console-status" role="status">{message}{session&&<span className="oss-session">{session.principal_id} · {session.roles.join(', ')}</span>}</div>
     {session&&<>
