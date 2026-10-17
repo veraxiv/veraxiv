@@ -1,31 +1,38 @@
 # Veraxiv Open Core documentation
 
-These guides describe the self-hosted local edition: its control API, deterministic authority flow, managed PostgreSQL demonstration, SDKs, and local Docker setup. Hosted deployment and external customer action-target adapters are outside this repository.
+These guides explain the self-hosted local product from installation through agent integration and evidence review. They are written for a single operator who wants to understand the authority path, run the included database scenario, and inspect the current limits before relying on any component.
 
 ## Start here
 
-- [Architecture and trust boundaries](ARCHITECTURE.md)
-- [Capabilities and qualification status](CAPABILITIES.md)
-- [Install locally with Docker Compose](../INSTALL.md)
-- [Local managed PostgreSQL walkthrough](tutorials/local-managed-database.md)
-- [Local authority walkthrough](tutorials/local-authority-walkthrough.md)
+1. [Install and operate Veraxiv](../INSTALL.md) — prerequisites, state, first sign-in, lifecycle commands, troubleshooting, and removal.
+2. [Capabilities and qualification](CAPABILITIES.md) — what is included, what has been exercised, and what remains limited.
+3. [Architecture and trust boundaries](ARCHITECTURE.md) — components, state transitions, authority, credentials, and evidence flow.
+4. [Frequently asked questions](FAQ.md) — practical answers about decisions, models, approvals, data, and the local target.
 
-## Product contracts
+## Learn the authority model
 
-- [System contracts](01-system-contracts.md)
-- [SDK and agent integration](02-sdk-and-agent-integration.md)
-- [Managed execution and receipts](03-managed-execution.md)
-- [Security and conformance](05-security-and-conformance.md)
-- [Operational analytics and fleet views](api/operational-analytics-and-fleet.md)
+- [System contracts](01-system-contracts.md) — canonical action, delegation, evidence, decision, approval, execution, receipt, errors, and state transitions.
+- [Managed execution](03-managed-execution.md) — exact-action admission, dispatch, retries, reconciliation, and receipt behavior.
+- [Security and conformance](05-security-and-conformance.md) — invariants, abuse cases, negative paths, and what a signature does and does not establish.
 
-## Operator and developer guides
+## Follow a working scenario
 
-- [Local development](tutorials/local-development.md)
-- [Coding-agent integration](tutorials/coding-agent-local.md)
-- [Native SQL review](tutorials/native-sql-review.md)
-- [Membership invitations](tutorials/membership-invitations.md)
-- [Console ownership](tutorials/console-ownership.md)
-- [Telemetry](runbooks/adapter-telemetry.md)
-- [Threat model](security/T31-threat-model.md)
+- [Local managed PostgreSQL scenario](tutorials/local-managed-database.md) — exact steps, expected sample rows, policy decision, human review, execution, observed state, and receipt.
+- [SDK PostgreSQL normalization](tutorials/sdk-postgres-normalization.md) — how SDK clients turn SQL input into a bounded proposal; why it does not authorize execution.
+- [SDK human approval](tutorials/sdk-human-approval.md) — caller-supplied fresh human proof and exact-action approval contract.
+- [SDK task references](tutorials/sdk-task-references.md) and [event traversal](tutorials/sdk-event-traversal.md) — evidence classes and bounded read behavior.
+- [Local coding-agent and MCP setup](tutorials/coding-agent-local.md) — optional stdio process, host configuration, proof boundary, and usage sequence.
 
-Examples use local or synthetic data. Read the qualification status before relying on a capability or integration.
+## API, source, and operations
+
+- [SDK and agent integration](02-sdk-and-agent-integration.md) — language packages, credential rules, client lifecycle, and limits.
+- [Local installation runbook](runbooks/local-product-installation.md) — inspect, start, stop, troubleshoot, preserve, and remove one installation.
+- [Compose profile](../deploy/local/README.md) — services and local network boundaries.
+- [MCP server](../integrations/mcp/README.md) — tools, local profile, credential source, and process behavior.
+- [Model profiles and authority](runbooks/model-profiles.md) — Jev, the optional Qwen3 0.6B summary worker, local signal profiles, defaults, and setup limits.
+- [Decision-signal source profile](../deploy/local/signal.README.md) — advanced local-only model worker configuration and its qualification limits.
+- [Purpose-bound application-data read](runbooks/application-secret-read.md) — native and SDK source status, security requirements, and why it is not an operator-ready local workflow.
+
+## Read the current state honestly
+
+Veraxiv's SDKs and optional provider components are source packages. The default local installation does not select a model provider. The browser console is read-only for records. The included managed target is a disposable PostgreSQL demonstration. Read [Capabilities and qualification](CAPABILITIES.md) before treating any other source module as an operator-ready workflow.

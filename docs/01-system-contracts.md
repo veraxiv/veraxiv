@@ -1,5 +1,7 @@
 # System contracts and API behavior
 
+**How to read this document:** PRD language records the product contract; sections marked Supplement provide proposed schema and implementation detail. This document is not a statement that every listed endpoint or configuration flow is available in the packaged local product. Use [Capabilities and qualification](CAPABILITIES.md) for the actual local status and runnable scope.
+
 ## 1. Product boundary
 
 **PRD §22–23, §38, §45.** Veraxiv authenticates an actor, checks its delegated authority for an exact intent, evaluates deterministic policy and optional bounded semantic signals, controls managed execution, reconciles target state, and issues evidence. The SDK is a client. The Rust enforcement plane owns authorization and the protected side-effect boundary. TypeScript operates control workflows; Go supplies integrations/collectors; Python evaluates models offline.

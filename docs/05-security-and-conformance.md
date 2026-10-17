@@ -45,7 +45,7 @@ Fixture requirements:
 | Malformed mandatory model output | ERROR_FAIL_CLOSED | Schema rejection trace |
 | OPA unavailable/invalid bundle | ERROR_FAIL_CLOSED | Policy failure plus zero dispatch |
 | Agent fabricates approval | Reject identity/scope | Human audience audit |
-| Agent attempts direct gcloud deployment | Target IAM rejects | Actual target audit and runner identity |
+| Agent attempts a direct target mutation | The target path rejects requests outside the managed adapter | Target audit and runner identity |
 | Adapter receives arbitrary command | Reject normalized schema | RPC/input-validation test |
 | Target API success, old revision traffic | EXECUTED + DRIFT_DETECTED | Independently collected traffic/digest |
 | Target is eventually consistent | Pending until convergence budget | Timestamped sequence, no premature VERIFIED |

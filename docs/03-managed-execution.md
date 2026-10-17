@@ -1,65 +1,44 @@
-# Managed execution and adapter implementation
+# Managed execution and receipts
 
-## 1. What managed means
+Managed execution is the boundary where an authorized action becomes a target-side effect. The included local product demonstrates this boundary with one constrained PostgreSQL adapter. An SDK or agent can request execution; it cannot supply the target password, replace the action after approval, or claim success as observed truth.
 
-**PRD §22.1–22.4, §25, §37, §45.** The runtime owns the protected mutation path and executes the stored authorized action using credentials unavailable to the agent. Managed execution with reconciliation also independently reads target state and compares it with approved intent.
+## Admission before dispatch
 
-Adapter capability levels: L0 OBSERVE_ONLY; L1 ADVISORY; L2 PRE_EXECUTION_GATE; L3 MANAGED_EXECUTION; L4 MANAGED_EXECUTION_WITH_RECONCILIATION. SDK_GATED is an explicit application-controlled path and bypass caveat. Capability declarations must reflect tested behavior. Observing only an API success response cannot establish L4.
+Before any managed side effect, the Rust enforcement path verifies the current execution context. The relevant checks bind:
 
-## 2. Trusted deployment dispatch
+- the authenticated tenant, principal, agent, and workload instance;
+- the canonical action digest and the stored immutable proposal;
+- the current signed policy decision and policy generation;
+- the current delegation state, including expiry and revocation;
+- any required reviewer approval and its action/decision-context digest;
+- target identity, preconditions, allowed operation, and request digest;
+- idempotency and a one-use execution claim.
 
-**Supplement algorithm**, implementing PRD invariants:
+A caller-provided `allowed` flag, a stale signed decision, an approval for another action, or a successful evaluation response is not an execution credential. A dispatch must be authorized from current server-owned state at the managed boundary.
 
-1. Authenticate workload and derive tenant/agent instance. Check execute permission on the action.
-2. Load immutable normalized intent by tenant/action ID. Reject caller-supplied replacement parameters.
-3. Load current signed decision, pinned policy bundle, dependencies and exact human approval if required.
-4. Verify signature with expected issuer/key and validate issuance/expiry, tenant, actor, action digest, policy digest, delegation digest, evidence root and obligations.
-5. Resolve current grant/agent revocation state. Check expiry, parent intersection and use budget. Reject stale cached authorization.
-6. Observe pre-state required by policy and adapter; compare decision preconditions. Stale evidence, changed target version or changed artifact requires re-evaluation rather than silently retaining ALLOW.
-7. Atomically reserve use counts and obtain one fenced execution claim bound to action digest, decision and dispatch generation. Enforce idempotency and current state/version.
-8. Recheck expiry/current required state at the dispatch boundary. Send constrained dispatch to isolated managed adapter using internal workload identity.
-9. Adapter verifies the execution authorization/audience, capability and exact normalized request. It loads only the configured credential handle for that tenant/target.
-10. Execute with supported conditional mutation and target idempotency/operation identifier. Record dispatch evidence durably.
-11. Read post-state with the observer until the bounded convergence deadline. Compare desired artifact and traffic, not response prose.
-12. Persist separate execution and reconciliation outcomes. Sign receipt, enqueue log commitment, publish events through outbox.
+## Execution lifecycle
 
-Do not hold a database transaction open across a long external deployment call. Use durable claims, state versions/fencing and explicit crash recovery. The execution claim must not be an unrestricted bearer permission the agent can reuse for another target.
+Keep the following results distinct:
 
-## 3. Execution authorization
+1. **Authorization** — current policy returns `ALLOW`, `DENY`, `REQUIRE_APPROVAL`, `REQUIRE_VERIFICATION`, `DEFER`, or a fail-closed error.
+2. **Execution** — the adapter reports `NOT_STARTED`, `CLAIMED`, `DISPATCHING`, `EXECUTED`, `EXECUTION_FAILED`, or an unknown result.
+3. **Reconciliation** — a target observation reports `VERIFIED`, `DRIFT_DETECTED`, `RECONCILIATION_FAILED`, or `INDETERMINATE`.
+4. **Receipt** — evidence is signed and recorded, then committed to the local evidence log.
 
-Supplement signed payload: authorization_id, tenant_id, action_id/digest, decision_id/digest, adapter_id/version, allowed target, precondition digest, nonce, issued_at, expires_at, issuer/key, allowed use count, dispatch generation, audience.
+An uncertain dispatch is not safe to blindly retry. Keep its original idempotency key and inspect the persisted action and target before taking recovery action. Do not convert timeouts, worker crashes, or missing target reads into success.
 
-The receiver checks all fields plus current revocation/fencing state according to the selected topology. TLS alone does not bind the exact action. A compromised or stale adapter process must not dispatch a different payload by reusing the same authorization.
+## Credential custody
 
-The target's own API may not understand Veraxiv signatures. The adapter enforces the signature/claim locally before using its cloud credential. Credential custody, adapter workload identity and isolation therefore belong inside the trust boundary.
+The local demonstration target is reachable by the managed runner over a private service socket. The database role used for the action is restricted to the demonstration table and allowed mutation shape. The agent, SDK, browser, and MCP process do not receive that target password. The runner's fixed configuration chooses the database; callers cannot submit a connection string or change the peer.
 
-## 4. Adapter interface
+The normalizer accepts a deliberately narrow SQL form, checks tenant and row predicates, binds the request digest, and stages the raw request under the local custody boundary. It refuses unbounded or multi-statement SQL. It is not a general SQL parser, database proxy, or permission to run arbitrary statements.
 
-PRD conceptual operations, expressed as an implementation interface with Supplement context fields:
+## Reconciliation and receipts
 
-```typescript
-interface ManagedAdapter {
-  manifest(): AdapterManifest;
-  normalize(request: unknown): Promise<ActionIntent>;
-  observeBefore(action: ActionIntent, ctx: ReadContext): Promise<ObservedState>;
-  execute(action: ActionIntent, auth: ExecutionAuthorization,
-          ctx: DispatchContext): Promise<ExecutionResult>;
-  observeAfter(action: ActionIntent, ctx: ReadContext): Promise<ObservedState>;
-  reconcile(action: ActionIntent, before: ObservedState,
-            after: ObservedState): Promise<ReconciliationResult>;
-}
-```
+After dispatch, a separate observer reads the target and compares the observed state to the expected state bound to the action. It can report a mismatch or an unknown result. The agent's response, adapter's success message, and action status projection are not substitutes for that observation.
 
-Runtime core is Rust; Go integration runners can implement cloud-specific operations through an authenticated constrained RPC boundary. This is a Supplement architecture choice. Rust owns claim/authorization decisions, while the runner enforces constrained dispatch and target credentials. A Go runner that accepts arbitrary commands or caller-selected secrets violates the design even if the Rust front end checks a policy.
+The receipt binds the action, decision, policy and delegation digests, approval evidence, adapter result, observed state, reconciliation result, issuer, and key information. The independent verifier checks the signed envelope and included evidence under trust roots supplied outside the database being verified. A valid signature confirms integrity under the selected trust policy; it does not judge policy quality or prove an action was beneficial.
 
-### Required manifest fields
+## Local product boundary
 
-Adapter ID/version, supported action schema versions, target resource kinds, normalize/managed/pre/post/reconcile capabilities, auth methods, evidence kinds, retry/idempotency support, conditional-write support, required permissions, timeout/convergence behavior and declared assurance.
-
-Capability negotiation must reject unavailable features rather than downgrade silently. If the workflow requires L4 and the installed adapter provides only L2, evaluation must not issue an L4 authorization.
-
-## 5. Local PostgreSQL demonstration target
-
-The self-hosted distribution includes a disposable PostgreSQL target for demonstrating the managed execution boundary. The local target is configured by the Compose profile and uses local credentials. This repository does not include external customer action-target adapters.
-
-The operator should treat the target as disposable and evaluate the complete authorization, approval, execution, reconciliation, and evidence lifecycle before relying on any action. The current source curation is not qualified as a combined release; see [capabilities and qualification](CAPABILITIES.md).
+The default Compose profile demonstrates the complete boundary against a disposable PostgreSQL target. Its exact row-level scenario and expected refusal cases are in the [local managed database walkthrough](tutorials/local-managed-database.md). The packaged path does not support arbitrary SQL or other target systems. The scenario is scoped development evidence, not a production qualification.
