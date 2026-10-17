@@ -62,8 +62,8 @@
     },
     {
       "path": "apps/web/app/oss-site.tsx",
-      "bytes": 16048,
-      "sha256": "e6297e32fd6923e1bdb6bc59ed23bda52c421f186662223a14b93bae97595cde",
+      "bytes": 17199,
+      "sha256": "722c8f809348500d6fb123643574795488ab2e6132b0b13796fdfab89ffa78d4",
       "mode": "0644"
     },
     {
@@ -373,6 +373,18 @@
       "mode": "0644"
     },
     {
+      "path": "docs/examples/README.md",
+      "bytes": 3187,
+      "sha256": "9f63c37dfcde8547b66a62c6dc5ced4bdf66f48c2aa449eac63d166db4a41f94",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/examples/scenario-cookbook.md",
+      "bytes": 4729,
+      "sha256": "745f5a2c8a4f7be4701d4aab57cbd60c60e866b9bd8adc92f2ebd967677cd0a2",
+      "mode": "0644"
+    },
+    {
       "path": "docs/FAQ.md",
       "bytes": 7875,
       "sha256": "f1682e71918fa0b36b3d735770044a15950c2ccd614378a7ad57d107f60f90b4",
@@ -380,8 +392,8 @@
     },
     {
       "path": "docs/README.md",
-      "bytes": 3617,
-      "sha256": "d1b91ff908d901772d24f2b7edb237c3d922deaa2ff5fb20433d41c45e6a0d61",
+      "bytes": 4060,
+      "sha256": "d090b3d7336d8339aec582ae9f73fef4ec2e0b906279bf6450d14478ade1a65e",
       "mode": "0644"
     },
     {
@@ -403,6 +415,42 @@
       "mode": "0644"
     },
     {
+      "path": "docs/templates/action-control-profile.template.yml",
+      "bytes": 2216,
+      "sha256": "d472aa01ce04fa8a4c3a60b615d6ff154198ecc71b6ae502dd122db4ce83bd13",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/templates/action-scenario.template.md",
+      "bytes": 2221,
+      "sha256": "143e50a78a3359a222cc74547cb0629c119fada1505cd03aca930049033d00a7",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/templates/mcp-host.example.jsonc",
+      "bytes": 263,
+      "sha256": "e1d062988cf339db83fe46d5e72918d8c713b68e95d95fc5ff0cc2681575eab0",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/templates/postgres-normalization.request.example.jsonc",
+      "bytes": 498,
+      "sha256": "03ce5c18f46de165201c9c08082d06427e7ebcfe065f68565b504104c511fd8d",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/templates/README.md",
+      "bytes": 3270,
+      "sha256": "52c7314aec47604040d389a4f4f779661c8b58786cbaf58a74abe21380743bd9",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/templates/task-reference.example.json",
+      "bytes": 423,
+      "sha256": "bf6d184e2dc54447c63cb563b58fef63a3a0f89cd1412236f6e8e7fd5d601395",
+      "mode": "0644"
+    },
+    {
       "path": "docs/tutorials/coding-agent-local.md",
       "bytes": 5676,
       "sha256": "04dbce5331518ed1f6b7b0172fd1982d26615f7e0dd81978bad0db070feadfc2",
@@ -410,14 +458,14 @@
     },
     {
       "path": "docs/tutorials/local-managed-database.md",
-      "bytes": 7333,
-      "sha256": "9da4e17d20bb53d41c4864d2a4aa6c762698b289720101eb81173e08ccb49ef8",
+      "bytes": 7309,
+      "sha256": "fc05c549a090e86ff657323d954cb984d81faee4f76cbe612b02305dc2a25797",
       "mode": "0644"
     },
     {
       "path": "docs/tutorials/README.md",
-      "bytes": 299,
-      "sha256": "9680e0815f1bef69f076e27cb5dd71fe63109654dba94513cd1dfe10dd868f54",
+      "bytes": 465,
+      "sha256": "cee3ab9fcd7d8398e5bdec898028b075ae2be2c4eed9edc7c6222cdf139f484f",
       "mode": "0644"
     },
     {
@@ -3494,8 +3542,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 13864,
-      "sha256": "fc8f8cb4f2d5454b430bc7ee5ceb3b4777d50fab68de4ecbe70bf6530e9a0ae2",
+      "bytes": 14299,
+      "sha256": "8d4f333588bb6df10e6f41620de5476026948a8416f6367b20c9fbfaafcba348",
       "mode": "0644"
     },
     {
@@ -5462,8 +5510,8 @@
     },
     {
       "path": "tools/distribution/package.mjs",
-      "bytes": 7888,
-      "sha256": "11043d4f531bfc263bcfa136b554e6b4c0c1716a6d8a92e87cf8d261756a7dbb",
+      "bytes": 8223,
+      "sha256": "f206f1e99b6c28aba8ea3ada7fa470106df1ccd3ce7182780e664e3ef6b185f4",
       "mode": "0644"
     },
     {

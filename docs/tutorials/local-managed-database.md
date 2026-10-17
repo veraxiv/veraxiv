@@ -54,7 +54,7 @@ A task reference contains the original task identifier and document. The `task-d
 {
   "task_id": "local-product-task",
   "document": {
-    "purpose": "Remove the expired session with id 1 from the tenant-local demo table.",
+    "purpose": "Remove row 1 from the tenant-local demo table.",
     "target": "disposable-postgres"
   }
 }

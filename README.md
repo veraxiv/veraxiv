@@ -106,6 +106,8 @@ For port changes, backup cautions, certificate handling, first sign-in, and trou
 
 ## Example use cases
 
+The [scenario cookbook](docs/examples/scenario-cookbook.md) covers eight concrete allow and refusal outcomes in the disposable target, plus a separate SDK/MCP workflow. Copy the [sample inputs and action templates](docs/templates/README.md) to plan your own operator workflow.
+
 ### Constrain an agent's database change
 
 An agent proposes deleting one row from the local sample table. Veraxiv binds the normalized SQL, target, delegation, and task reference; policy requires review; the reviewer checks the exact SQL and authenticates; the adapter runs only the approved predicate; reconciliation confirms which rows changed; and the receipt can be checked independently. The [scenario guide](docs/tutorials/local-managed-database.md) explains each stage and the expected rows.
@@ -134,6 +136,7 @@ The normal local policy and database scenario uses deterministic policy and does
 | `integrations/` | MCP, decision-signal, telemetry, and runtime components |
 | `deploy/local/` | Docker Compose services, local identity, and PostgreSQL demonstration target |
 | `docs/` | Architecture, operating guides, security contracts, SDK documentation, scenarios, and FAQ |
+| `docs/examples/` and `docs/templates/` | Runnable scenario descriptions, sample local host/request configuration, and reusable action planning templates |
 | `tests/product/` | Task-scoped acceptance scenarios, including the disposable local PostgreSQL workflow |
 
 ## Scope and maturity

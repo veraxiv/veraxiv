@@ -8,6 +8,7 @@ These guides explain the self-hosted local product from installation through age
 2. [Capabilities and qualification](CAPABILITIES.md) — what is included, what has been exercised, and what remains limited.
 3. [Architecture and trust boundaries](ARCHITECTURE.md) — components, state transitions, authority, credentials, and evidence flow.
 4. [Frequently asked questions](FAQ.md) — practical answers about decisions, models, approvals, data, and the local target.
+5. [Examples and templates](examples/README.md) — eight authority outcomes, a local MCP setup, sample inputs, and reusable action planning templates.
 
 ## Learn the authority model
 
@@ -17,6 +18,7 @@ These guides explain the self-hosted local product from installation through age
 
 ## Follow a working scenario
 
+- [Scenario cookbook](examples/scenario-cookbook.md) — accepted and refused actions, review, evidence, and the local MCP journey.
 - [Local managed PostgreSQL scenario](tutorials/local-managed-database.md) — exact steps, expected sample rows, policy decision, human review, execution, observed state, and receipt.
 - [SDK PostgreSQL normalization](tutorials/sdk-postgres-normalization.md) — how SDK clients turn SQL input into a bounded proposal; why it does not authorize execution.
 - [SDK human approval](tutorials/sdk-human-approval.md) — caller-supplied fresh human proof and exact-action approval contract.
@@ -32,6 +34,7 @@ These guides explain the self-hosted local product from installation through age
 - [Model profiles and authority](runbooks/model-profiles.md) — Jev, the optional Qwen3 0.6B summary worker, local signal profiles, defaults, and setup limits.
 - [Decision-signal source profile](../deploy/local/signal.README.md) — advanced local-only model worker configuration and its qualification limits.
 - [Purpose-bound application-data read](runbooks/application-secret-read.md) — native and SDK source status, security requirements, and why it is not an operator-ready local workflow.
+- [Templates and sample configuration](templates/README.md) — generate host configuration, prepare task and request inputs, and plan a new protected action.
 
 ## Read the current state honestly
 

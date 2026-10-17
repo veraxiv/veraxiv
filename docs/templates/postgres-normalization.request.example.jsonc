@@ -1,0 +1,20 @@
+{
+  "idempotency_key": "normalize-session-1-REPLACE-WITH-UNIQUE-SUFFIX",
+  "native_request": {
+    "sql": "DELETE FROM app.sessions WHERE tenant_id = 'tenant-local' AND id = 1"
+  },
+  "delegation_chain": [
+    {
+      "id": "REPLACE-WITH-CURRENT-GRANT-ID",
+      "digest": "REPLACE-WITH-CURRENT-GRANT-DIGEST"
+    }
+  ],
+  "task_refs": [
+    {
+      "id": "LOCAL-EXAMPLE-001",
+      "digest": "REPLACE-WITH-DIGEST-OF-UNCHANGED-TASK-DOCUMENT"
+    }
+  ],
+  "artifact_refs": [],
+  "context_refs": []
+}
