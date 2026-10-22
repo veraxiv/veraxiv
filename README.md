@@ -16,6 +16,10 @@ The Open Core package is built for a single operator to run and understand local
 
 <p align="center"><a href="https://github.com/franciscohumarang/veraxiv">Source</a> · <a href="INSTALL.md">Install</a> · <a href="docs/README.md">Documentation index</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CAPABILITIES.md">Capabilities and status</a></p>
 
+## Community operator manual
+
+Start with the [Community 101 operator manual](docs/community/COMMUNITY-MANUAL.md) or its [PDF edition](docs/community/COMMUNITY-MANUAL.pdf). It covers installation, the UI, CLI/YAML workflows, coding-agent prompts, real examples, operations and troubleshooting. Its version contract distinguishes this repository's read-only console from the later qualified candidate's CLI, skill, policy-editing UI and maintenance features, which are not added by this documentation change.
+
 ## Editions and deployment
 
 This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Hosted and Enterprise are not currently generally available, production-supported Veraxiv releases; their features, service commitments, and support must not be inferred from roadmap material or source modules. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.

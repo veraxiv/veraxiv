@@ -398,8 +398,8 @@
     },
     {
       "path": "docs/README.md",
-      "bytes": 4225,
-      "sha256": "6b2085fa7bceff9c7f7fec4e87abc3ae3315dd6a0dfe19dc507779953b907a91",
+      "bytes": 4780,
+      "sha256": "6a49fd384c6cf687ed8c9b96e1c52126ee75b7b028dea22ca5bb0a27d130fe6b",
       "mode": "0644"
     },
     {
@@ -3548,8 +3548,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 14917,
-      "sha256": "b6d5fc58454ccdc39973ac2c7de5a938707d8a28e056e7e4b19ac183e8ea9412",
+      "bytes": 15425,
+      "sha256": "dadbe31f5df7f26171b4bc411ab0d8f4c1c7185d1bdcd59f4265c1d389e769e3",
       "mode": "0644"
     },
     {
@@ -5548,6 +5548,30 @@
       "path": "tools/release/manifest.mjs",
       "bytes": 7571,
       "sha256": "aaaa57bb7263c631f8bfbeeb1ea5ad00265649b480a4721e956f64ffc2c25990",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/community/COMMUNITY-MANUAL.md",
+      "bytes": 104711,
+      "sha256": "32cc4807efd533b43352dbfdf73ef270f66f18c913cd051091356d4eaa4f5992",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/community/COMMUNITY-MANUAL.pdf",
+      "bytes": 286460,
+      "sha256": "dc0cff01d0fb15815db7d43d8075025a7709423dc6b498168af9ac8dc15a4fdc",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/community/assets/community-privacy-local-only.png",
+      "bytes": 136288,
+      "sha256": "fd40a31a77292620bad059d4c5665395aa994356c4b4b60f47abf4b00917ab8f",
+      "mode": "0644"
+    },
+    {
+      "path": ".gitattributes",
+      "bytes": 26,
+      "sha256": "9618185d97a7b73972851bc179ac276080c298f79adbc1847951e647f4254c27",
       "mode": "0644"
     }
   ]

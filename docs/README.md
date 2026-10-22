@@ -2,6 +2,12 @@
 
 These guides explain the self-hosted local product from installation through agent integration and evidence review. They are written for a single operator who wants to understand the authority path, run the included database scenario, and inspect the current limits before relying on any component.
 
+## Complete beginner and operator guide
+
+[Community 101 operator manual](community/COMMUNITY-MANUAL.md) - a version-aware guide for users and agents, including a dedicated UI walkthrough, CLI tutorials, sample prompts, PostgreSQL/Kubernetes examples, capability limits, evidence, operations and troubleshooting. [Download the PDF](community/COMMUNITY-MANUAL.pdf).
+
+Read its snapshot contract first: the current packaged console is read-only. Newer candidate-only procedures are clearly gated and do not claim missing product features are available here.
+
 ## Start here
 
 1. [Install and operate Veraxiv](../INSTALL.md) — prerequisites, state, first sign-in, lifecycle commands, troubleshooting, and removal.
