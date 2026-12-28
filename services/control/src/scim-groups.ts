@@ -1,3 +1,5 @@
+import type { ScimCapture } from './postgres-scim-capture.js';
+import { sessionStoreTransaction } from './session-store-transaction.js';
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import type {ScimConnector} from './scim.js';
@@ -34,23 +36,40 @@ export function parseScimGroupPatch(value:unknown,origin:string):readonly ScimGr
 type Row={resource_id:string;external_id:string;display_name:string;members:string[];version:string;created_at:Date;modified_at:Date};
 const group=(row:Row):ScimGroup=>Object.freeze({id:row.resource_id,externalId:row.external_id,displayName:row.display_name,members:Object.freeze(row.members),version:Number(row.version),createdAt:row.created_at.toISOString(),modifiedAt:row.modified_at.toISOString()});
 export class PostgresScimGroups implements ScimGroupsDirectory{
- constructor(private readonly pool:Pool){}
+ constructor(private readonly pool:Pool, private readonly capture?: ScimCapture){}
  async ready(){const role=await this.pool.query<{current_user:string;rolsuper:boolean;rolbypassrls:boolean}>("SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");if(role.rows[0]?.current_user!=='vrx_control_scim_admin'||role.rows[0].rolsuper||role.rows[0].rolbypassrls)throw Error('SCIM_GROUPS_CONFIGURATION_INVALID');await this.pool.query('SELECT resource_id FROM vrx_control.scim_groups LIMIT 0');}
- private async transaction<T>(connector:ScimConnector,requestId:string,work:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query('BEGIN');await client.query("SELECT set_config('veraxiv.tenant_id',$1,true),set_config('veraxiv.scim_connector_id',$2,true),set_config('veraxiv.scim_request_id',$3,true)",[connector.tenantId,connector.id,requestId]);const value=await work(client);await client.query('COMMIT');return value;}catch(error){await client.query('ROLLBACK');if(error&&typeof error==='object'&&'code'in error&&['23505','23503','23514'].includes(String(error.code)))throw Error('SCIM_RESOURCE_CONFLICT');throw error;}finally{client.release();}}
+ private async transaction<T>(connector:ScimConnector,requestId:string|undefined,work:(client:PoolClient,reserve:()=>Promise<void>)=>Promise<T>){
+  const capture = requestId === undefined ? undefined : this.capture?.(connector.tenantId,'GROUP');
+  try {
+   return await sessionStoreTransaction(this.pool, async (client,reserve) => {
+    await client.query("SELECT set_config('veraxiv.tenant_id',$1,true),set_config('veraxiv.scim_connector_id',$2,true),set_config('veraxiv.scim_request_id',$3,true)",[connector.tenantId,connector.id,requestId ?? 'read']);
+    return work(client,reserve);
+   }, capture);
+  } catch(error) {
+   if(error&&typeof error==='object'&&'code'in error&&['23505','23503','23514'].includes(String(error.code)))throw Error('SCIM_RESOURCE_CONFLICT');
+   throw error;
+  }
+ }
  private scope(connector:ScimConnector,id?:string){return [connector.tenantId,connector.organizationId,connector.issuer,...(id===undefined?[]:[id])];}
- async create(connector:ScimConnector,input:ScimGroupInput,requestId:string){return this.transaction(connector,requestId,async client=>{const id='scimg_'+createHash('sha256').update(JSON.stringify([connector.issuer,connector.organizationId,input.externalId])).digest('base64url'),result=await client.query<Row>("INSERT INTO vrx_control.scim_groups(tenant_id,organization_id,issuer,resource_id,external_id,display_name,members,status,version) VALUES($1,$2,$3,$4,$5,$6,$7,'active',1) RETURNING *",[...this.scope(connector,id),input.externalId,input.displayName,JSON.stringify(input.members)]);return group(result.rows[0]!);});}
- async get(connector:ScimConnector,id:string){return this.transaction(connector,'read',async client=>{const result=await client.query<Row>("SELECT * FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 AND status='active'",this.scope(connector,id));return result.rows[0]?group(result.rows[0]):undefined;});}
- async list(connector:ScimConnector,startIndex:number,count:number,filter?:ScimGroupFilter){return this.transaction(connector,'read',async client=>{
+ async create(connector:ScimConnector,input:ScimGroupInput,requestId:string){return this.transaction(connector,requestId,async (client,reserve)=>{await reserve();
+  const id='scimg_'+createHash('sha256').update(JSON.stringify([connector.issuer,connector.organizationId,input.externalId])).digest('base64url'),result=await client.query<Row>("INSERT INTO vrx_control.scim_groups(tenant_id,organization_id,issuer,resource_id,external_id,display_name,members,status,version) VALUES($1,$2,$3,$4,$5,$6,$7,'active',1) RETURNING *",[...this.scope(connector,id),input.externalId,input.displayName,JSON.stringify(input.members)]);return group(result.rows[0]!);});}
+ async get(connector:ScimConnector,id:string){return this.transaction(connector,undefined,async client=>{const result=await client.query<Row>("SELECT * FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 AND status='active'",this.scope(connector,id));return result.rows[0]?group(result.rows[0]):undefined;});}
+ async list(connector:ScimConnector,startIndex:number,count:number,filter?:ScimGroupFilter){return this.transaction(connector,undefined,async client=>{
   if(!Number.isSafeInteger(startIndex)||startIndex<1||!Number.isSafeInteger(count)||count<0||count>10||filter&&(!['externalId','displayName'].includes(filter.attribute)||typeof filter.value!=='string'||!filter.value||filter.value.length>512))throw Error('invalidValue');
   const values:unknown[]=[...this.scope(connector)],where="tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND status='active'"+(filter?(filter.attribute==='externalId'?' AND external_id=$4':' AND lower(display_name)=lower($4)'):'');if(filter)values.push(filter.value);
   const total=await client.query<{count:string}>('SELECT count(*)::text AS count FROM vrx_control.scim_groups WHERE '+where,values),rows=await client.query<Row>('SELECT * FROM vrx_control.scim_groups WHERE '+where+` ORDER BY resource_id LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,count,startIndex-1]);return {totalResults:Number(total.rows[0]!.count),groups:rows.rows.map(group)};
  });}
- async replace(connector:ScimConnector,id:string,input:ScimGroupInput,requestId:string){return this.transaction(connector,requestId,async client=>{const current=await client.query<Row>("SELECT * FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 AND status='active' FOR UPDATE",this.scope(connector,id));if(!current.rows[0])return undefined;if(current.rows[0].external_id!==input.externalId)throw Error('invalidValue');const rows=await client.query<Row>('UPDATE vrx_control.scim_groups SET display_name=$5,members=$6,version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 RETURNING *',[...this.scope(connector,id),input.displayName,JSON.stringify(input.members)]);return group(rows.rows[0]!);});}
- async patch(connector:ScimConnector,id:string,operations:readonly ScimGroupOperation[],requestId:string){return this.transaction(connector,requestId,async client=>{
+ async replace(connector:ScimConnector,id:string,input:ScimGroupInput,requestId:string){return this.transaction(connector,requestId,async (client,reserve)=>{const current=await client.query<Row>("SELECT * FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 AND status='active' FOR UPDATE",this.scope(connector,id));if(!current.rows[0])return undefined;if(current.rows[0].external_id!==input.externalId)throw Error('invalidValue');
+  await reserve();
+  const rows=await client.query<Row>('UPDATE vrx_control.scim_groups SET display_name=$5,members=$6,version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 RETURNING *',[...this.scope(connector,id),input.displayName,JSON.stringify(input.members)]);return group(rows.rows[0]!);});}
+ async patch(connector:ScimConnector,id:string,operations:readonly ScimGroupOperation[],requestId:string){return this.transaction(connector,requestId,async (client,reserve)=>{
   const rows=await client.query<Row>("SELECT * FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 AND status='active' FOR UPDATE",this.scope(connector,id)),current=rows.rows[0];if(!current)return undefined;let displayName=current.display_name,members=[...current.members];
   for(const operation of operations){if(operation.kind==='displayName')displayName=operation.value;else if(operation.operation==='replace')members=[...operation.values];else if(operation.operation==='add')members=[...new Set([...members,...operation.values])];else members=operation.values.length?members.filter(value=>!operation.values.includes(value)):[];if(members.length>1000)throw Error('invalidValue');}
   if(displayName===current.display_name&&JSON.stringify(members)===JSON.stringify(current.members))return group(current);
+  await reserve();
   const updated=await client.query<Row>('UPDATE vrx_control.scim_groups SET display_name=$5,members=$6,version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 RETURNING *',[...this.scope(connector,id),displayName,JSON.stringify(members)]);return group(updated.rows[0]!);
  });}
- async revoke(connector:ScimConnector,id:string,requestId:string){return this.transaction(connector,requestId,async client=>{const rows=await client.query<{status:string}>('SELECT status FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 FOR UPDATE',this.scope(connector,id));if(!rows.rows[0])return false;if(rows.rows[0].status==='revoked')return true;await client.query("UPDATE vrx_control.scim_groups SET status='revoked',members='[]',version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4",this.scope(connector,id));return true;});}
+ async revoke(connector:ScimConnector,id:string,requestId:string){return this.transaction(connector,requestId,async (client,reserve)=>{const rows=await client.query<{status:string}>('SELECT status FROM vrx_control.scim_groups WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4 FOR UPDATE',this.scope(connector,id));if(!rows.rows[0])return false;if(rows.rows[0].status==='revoked')return true;
+  await reserve();
+  await client.query("UPDATE vrx_control.scim_groups SET status='revoked',members='[]',version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND issuer=$3 AND resource_id=$4",this.scope(connector,id));return true;});}
 }

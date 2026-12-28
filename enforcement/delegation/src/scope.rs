@@ -8,6 +8,7 @@ pub(crate) struct Scope {
     sets: BTreeMap<String, BTreeSet<String>>,
     ranges: BTreeMap<String, (i64, i64)>,
     evidence: BTreeMap<String, BTreeSet<String>>,
+    generic: Option<crate::generic_scope::GenericScope>,
 }
 fn set(value: &Value) -> Result<BTreeSet<String>> {
     value
@@ -130,10 +131,15 @@ fn check_pattern_facts(facts: &Value, field: &str, allowed: &BTreeSet<String>) -
 impl Scope {
     /// Parent schema validation is required before calling this parser.
     pub(crate) fn parse(v: &Value) -> Result<Self> {
+        if v.get("schema_version").is_some(){
+            let generic=crate::generic_scope::GenericScope::parse(v)?;
+            return Ok(Self{sets:BTreeMap::new(),ranges:BTreeMap::new(),evidence:BTreeMap::new(),generic:Some(generic)});
+        }
         let mut out = Self {
             sets: BTreeMap::new(),
             ranges: BTreeMap::new(),
             evidence: BTreeMap::new(),
+            generic:None,
         };
         for (field, wire) in [
             ("action_type", "actions"),
@@ -229,6 +235,7 @@ impl Scope {
         Ok(out)
     }
     pub(crate) fn narrows(&self, parent: &Self) -> bool {
+        match (&self.generic,&parent.generic){(Some(c),Some(p))=>return c.narrows(p),(None,None)=>{},_=>return false}
         parent.sets.iter().all(|(k, s)| {
             self.sets.get(k).is_some_and(|v| {
                 if is_pattern_set(k) {
@@ -248,6 +255,7 @@ impl Scope {
                 .all(|(k, s)| self.evidence.get(k).is_some_and(|v| v.is_subset(s)))
     }
     pub(crate) fn intersection(&mut self, other: &Self) -> Result<()> {
+        match (&mut self.generic,&other.generic){(Some(c),Some(p))=>return c.intersection(p),(None,None)=>{},_=>return Err(Error::Scope)}
         for (k, s) in &other.sets {
             if is_pattern_set(k) {
                 intersect_patterns(&mut self.sets, k, s.clone())?;
@@ -271,6 +279,7 @@ impl Scope {
         Ok(())
     }
     pub(crate) fn cap(&self, max: i64) -> Result<i64> {
+        if let Some(g)=&self.generic{return g.cap(max);}
         let cap = self.ranges.get("uses").map_or(max, |(_, b)| max.min(*b));
         if cap <= 0 {
             return Err(Error::Exhausted);
@@ -278,6 +287,7 @@ impl Scope {
         Ok(cap)
     }
     pub(crate) fn check(&self, facts: &Value) -> Result<()> {
+        if let Some(g)=&self.generic{return g.check(facts);}
         for (field, values) in &self.sets {
             if field == "task_id" {
                 if !set(&facts["task_ids"])?.is_subset(values) {
@@ -303,6 +313,7 @@ impl Scope {
         Ok(())
     }
     pub(crate) fn obligations(&self) -> Value {
+        if let Some(g)=&self.generic{return g.obligations();}
         json!(
             self.evidence
                 .iter()
@@ -313,6 +324,7 @@ impl Scope {
         )
     }
     pub(crate) fn value(&self) -> Value {
+        if let Some(g)=&self.generic{return g.value();}
         let mut constraints: Vec<Value> = self
             .sets
             .iter()

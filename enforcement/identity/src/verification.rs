@@ -1,7 +1,8 @@
 //! Pinned RS256 verification over the original JOSE bytes. Verified assertions
 //! remain identity claims, never an authenticated context or permission.
 use crate::{
-    Error, ParsedAssertion, Profile, Result, jose_key_id, object, parse_assertion, segment, text,
+    Error, ParsedAssertion, Profile, Result, jose_key_id, object, parse_assertion,
+    parse_human_session_assertion, segment, text,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey};
@@ -96,7 +97,25 @@ impl KeySet {
         now: u64,
         uncertainty: u64,
     ) -> Result<VerifiedAssertion> {
-        let parsed = parse_assertion(token, profile, now, uncertainty)?;
+        self.verify_parsed(parse_assertion(token, profile, now, uncertainty)?)
+    }
+
+    /// Original-human authentication only. Keeps the issuer's bounded session
+    /// bytes, including URL-safe leading punctuation; grants no role/authority.
+    /// Generic workload run and JTI validation remain unchanged.
+    pub fn verify_human_session(
+        &self,
+        token: &str,
+        profile: &Profile,
+        now: u64,
+        uncertainty: u64,
+    ) -> Result<VerifiedAssertion> {
+        self.verify_parsed(parse_human_session_assertion(
+            token, profile, now, uncertainty,
+        )?)
+    }
+
+    fn verify_parsed(&self, parsed: ParsedAssertion) -> Result<VerifiedAssertion> {
         let key = self.keys.get(parsed.key_id()).ok_or(Error::Trust)?;
         if parsed.signature().len() != key.signature_bytes {
             return Err(Error::Signature);

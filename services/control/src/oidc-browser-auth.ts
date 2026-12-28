@@ -1,5 +1,10 @@
 import type {SamlLogoutEvidence} from './browser-session-store.js';
+import type {CommunityCliIntent} from './browser-session-store.js';
+import type {CommunityCliService} from './community-cli.js';
 import {validateSamlSessionBinding,type SamlSessionBinding} from './saml-session-binding.js';
+import {canonicalBillingCheckoutResolutionDraft} from './billing-checkout-resolution-native.js';
+import {canonicalBillingCheckoutReadDraft} from './billing-checkout-read-native.js';
+import {canonicalBillingCheckoutDraft} from "./billing-checkout-native.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
@@ -8,6 +13,7 @@ import {rejectDuplicateJsonKeys} from "./strict-json.js";
 import { OidcControlAuthenticator, PostgresConsoleMembershipResolver, type OidcControlConfig } from "./oidc-authenticator.js";
 import type { TrustedControlContext } from "./policy-lifecycle.js";
 import { MemoryBrowserSessionStore, type BrowserSessionStore, type BrowserApprovalIntent, type BrowserSqlReviewIntent, type BrowserRegistryIntent,type BrowserInvitationIntent,type BrowserOwnershipIntent } from "./browser-session-store.js";
+import { canonicalJson, canonicalOperationPackActivation } from "./operation-import-activation.js";
 import {canonicalRegistryDraft} from "./operations.js";
 import {canonicalChannelReviewerChange} from './channel-reviewer-native.js';
 import {canonicalConsoleAccessDraft,type ConsoleAccessOperation} from "./console-access-administration.js";
@@ -19,6 +25,9 @@ import type {ConsoleOwnershipAdministration} from "./console-ownership-administr
 import type {MembershipInvitationAdministration} from "./membership-invitation-administration.js";
 import type {WorkspaceProvisioning} from "./workspace-provisioning.js";
 import type {BrowserRetirementConfirmation} from './browser-session-store.js';
+import {canonicalBillingPortalDraft} from './billing-portal-native.js';
+import {canonicalBillingCheckoutBindingDraft} from "./billing-checkout-binding-native.js";
+import {canonicalBillingAccountDraft} from './billing-account-native.js';
 import {canonicalOrganizationRetirement,confirmOrganizationRetirement} from './organization-retirement-native.js';
 
 const TX_COOKIE = "vrx_oidc_tx";
@@ -57,6 +66,49 @@ type Fetcher = (input: URL | RequestInfo, init?: RequestInit) => Promise<Respons
  * on every request, so role removal takes effect immediately.
  */
 export class OidcBrowserAuthenticator implements ControlAuthenticator {
+  private browserInvalidation:((sessionBinding?:string,identityBinding?:string)=>void)|undefined;
+  /** Internal lifecycle hook. No cookie/session material is returned to routes. */
+  bindBrowserInvalidation(handler:(sessionBinding?:string,identityBinding?:string)=>void){
+    if(this.browserInvalidation)throw Error('CONFIGURATION_ALREADY_BOUND');this.browserInvalidation=handler;
+  }
+  private invalidateBrowser(binding?:string,identityBinding?:string){this.browserInvalidation?.(binding,identityBinding);}
+  private browserIdentityBinding(issuer:string,subject:string){return createHash('sha256').update(JSON.stringify(['veraxiv:browser-identity:v2',issuer,subject])).digest('hex');}
+  /** Browser attachments must never fall through to bearer authentication. */
+  async browserContext(request:IncomingMessage):Promise<Readonly<{actor:TrustedControlContext;sessionBinding:string;identityBinding:string;expiresAt:number}>>{
+    if(request.headers.authorization!==undefined||request.rawHeaders.some((v,i)=>i%2===0&&v.toLowerCase()==='authorization'))throw Error('AUTHENTICATION_FAILED');
+    const raw=this.sessionToken(request);if(!raw)throw Error('AUTHENTICATION_FAILED');
+    if(request.method&&!['GET','HEAD','OPTIONS'].includes(request.method))this.requireSameOrigin(request);
+    const key=this.sessionKey(raw);
+    try{
+      const session=await this.currentSession(key);
+      if(!session||session.onboarding||session.retirement||session.expiresAt<=Date.now()){
+        await this.sessionStore.removeSession(key);throw Error('AUTHENTICATION_FAILED');
+      }
+      const tenant=request.headers['x-veraxiv-tenant'];if(tenant!==undefined&&typeof tenant!=='string')throw Error('AUTHENTICATION_FAILED');
+      const actor=await this.membership.resolve(session.issuer,session.subject,tenant);
+      // Recheck after membership I/O; a stale session copy cannot allocate.
+      const current=await this.currentSession(key);
+      if(!current||current.onboarding||current.retirement||current.expiresAt<=Date.now()
+        ||current.issuer!==session.issuer||current.subject!==session.subject||current.expiresAt!==session.expiresAt)throw Error('AUTHENTICATION_FAILED');
+      return Object.freeze({actor:Object.freeze({...actor,roles:new Set(actor.roles)}),sessionBinding:key,identityBinding:this.browserIdentityBinding(session.issuer,session.subject),expiresAt:session.expiresAt});
+    }catch(e){this.invalidateBrowser(key);throw e;}
+  }
+  /** Server-internal liveness check for an already stored browser binding;
+   * never accept this structure or session hash from an HTTP body. */
+  async currentBrowserBinding(binding:Readonly<{sessionBinding:string;identityBinding:string;expiresAt:number;actor:TrustedControlContext}>){
+    try{
+      const session=await this.currentSession(binding.sessionBinding);
+      if(!session||session.onboarding||session.retirement||session.expiresAt!==binding.expiresAt||session.expiresAt<=Date.now()||this.browserIdentityBinding(session.issuer,session.subject)!==binding.identityBinding)throw Error('AUTHENTICATION_FAILED');
+      const actor=await this.membership.resolve(session.issuer,session.subject,binding.actor.tenantId);
+      const current=await this.currentSession(binding.sessionBinding);
+      if(!current||current.onboarding||current.retirement||current.issuer!==session.issuer||current.subject!==session.subject||current.expiresAt!==session.expiresAt
+        ||current.expiresAt<=Date.now()||actor.tenantId!==binding.actor.tenantId||actor.principalId!==binding.actor.principalId)throw Error('AUTHENTICATION_FAILED');
+      return Object.freeze({actor:Object.freeze({...actor,roles:new Set(actor.roles)}),sessionBinding:binding.sessionBinding,identityBinding:binding.identityBinding,expiresAt:binding.expiresAt});
+    }catch(e){this.invalidateBrowser(binding.sessionBinding);throw e;}
+  }
+  private communityCli:CommunityCliService|undefined;
+  setCommunityCli(service:CommunityCliService){if(this.communityCli)throw Error('CONFIGURATION_ALREADY_BOUND');this.communityCli=service;}
+  async beginCommunityLogin(response:ServerResponse,intent:CommunityCliIntent){if(!this.communityCli)throw Error('CONFIGURATION_UNAVAILABLE');return this.startLogin(response,intent);}
   private readonly issuer: string;
   private readonly audience: string;
   private readonly clientId: string;
@@ -93,8 +145,15 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
     private readonly ownershipFlow?:Readonly<{context:(tenant:string,transfer:string)=>ReturnType<ConsoleOwnershipAdministration["recipientContext"]>;submit:(token:string,intent:BrowserOwnershipIntent)=>Promise<void>}>,
     private readonly onboardingFlow?:WorkspaceProvisioning,
     private readonly organizationRetirementEnabled=false,
+    private readonly billingAccountsEnabled=false,
+    private readonly billingPortalAuthorizationEnabled=false,
+    private readonly billingCheckoutBindingEnabled=false,
+    private readonly billingCheckoutEnabled=false,
+    private readonly billingCheckoutInspectionEnabled=false,
+    private readonly billingCheckoutResolutionEnabled=false,
     private readonly retrieveSqlReview?: (token:string,intent:BrowserSqlReviewIntent)=>Promise<Readonly<Record<string,unknown>>>,
     private readonly channelReviewersEnabled=false,
+    private readonly operationImportActivationEnabled=false,
   ) {
     const issuer = new URL(config.issuer);
     const jwks = new URL(config.jwksUri);
@@ -151,6 +210,10 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
     this.bearer = new OidcControlAuthenticator(config, membership, this.keySet);
   }
 
+  /** Form POST starts a fresh OIDC redirect. Chromium applies form-action to
+   * redirects too; allow only the operator-configured authorization origin. */
+  communityFormActionPolicy(){return "'self' "+this.authorizationEndpoint.origin;}
+
   async handlePublic(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     if (request.headers.host !== this.publicHost) return this.loginFailure(response);
     const origin = request.headers.origin;
@@ -164,7 +227,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
       const requestedHeaders = (request.headers["access-control-request-headers"] ?? "")
         .split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
       if (origin !== this.webOrigin || !["GET", "POST", "PUT"].includes(requestedMethod ?? "")
-        || requestedHeaders.some((header) => !["authorization", "content-type", "x-veraxiv-tenant", "x-veraxiv-reviewed-action", "x-veraxiv-reviewed-decision"].includes(header))) {
+        || requestedHeaders.some((header) => !["authorization", "content-type", "x-veraxiv-tenant", "x-veraxiv-reviewed-action", "x-veraxiv-reviewed-decision", "x-veraxiv-browser-csrf", "x-veraxiv-private-upload", "x-veraxiv-upload-capability", "x-veraxiv-credential-metadata"].includes(header))) {
         response.writeHead(403, { "cache-control": "no-store" });
         response.end();
         return true;
@@ -173,7 +236,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         "access-control-allow-origin": this.webOrigin,
         "access-control-allow-credentials": "true",
         "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-        "access-control-allow-headers": "authorization, content-type, x-veraxiv-tenant, x-veraxiv-reviewed-action, x-veraxiv-reviewed-decision",
+        "access-control-allow-headers": "authorization, content-type, x-veraxiv-tenant, x-veraxiv-reviewed-action, x-veraxiv-reviewed-decision, x-veraxiv-browser-csrf, x-veraxiv-private-upload, x-veraxiv-upload-capability, x-veraxiv-credential-metadata",
         "access-control-max-age": "300",
         vary: "Origin",
         "cache-control": "no-store",
@@ -182,6 +245,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
       return true;
     }
     const requestUrl = new URL(request.url ?? "/", this.publicOrigin);
+    if(this.communityCli&&await this.communityCli.handle(request,response))return true;
     if (requestUrl.pathname === "/auth/workspaces") {
       if (request.method !== "GET") return this.methodNotAllowed(response);
       if (requestUrl.search || request.headers.authorization !== undefined || (origin !== undefined && origin !== this.webOrigin && origin !== this.publicOrigin)
@@ -222,7 +286,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         }
       }
       response.writeHead(200, { "cache-control": "no-store", "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff" });
-      let registryStepUp=false,accessRoleStepUp=false,runtimeConfigurationStepUp=false,membershipInvitationStepUp=false,consoleOwnershipStepUp=false;
+      let registryStepUp=false,accessRoleStepUp=false,runtimeConfigurationStepUp=false,membershipInvitationStepUp=false,consoleOwnershipStepUp=false,billingAccountStepUp=false;
       if(this.submitRegistry) {
         try {const raw=this.sessionToken(request);const session=raw?await this.currentSession(this.sessionKey(raw)):undefined;
           if(session && session.expiresAt>Date.now() && session.issuer===this.issuer) {
@@ -230,11 +294,12 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
             accessRoleStepUp=this.consoleAccessEnabled&&actor.roles.has("access_admin")&&actor.roles.has("console_reader");
             membershipInvitationStepUp=this.membershipInvitationsEnabled&&actor.roles.has("access_admin")&&actor.roles.has("console_reader");
             consoleOwnershipStepUp=this.consoleOwnershipEnabled&&actor.roles.has("access_admin")&&actor.roles.has("console_reader");
+            billingAccountStepUp=this.billingAccountsEnabled&&actor.roles.has("billing_admin")&&actor.roles.has("console_reader");
             runtimeConfigurationStepUp=this.runtimeConfigurationEnabled&&actor.roles.has("policy_operator")&&actor.roles.has("console_reader");
           }
         } catch {registryStepUp=false;}
       }
-      response.end(JSON.stringify({ sql_review_step_up:sqlReviewStepUp, oidc: true, saml: this.samlEnabled,saml_providers:this.samlProviders, approval_step_up: approvalStepUp, registry_step_up:registryStepUp,organization_retirement_step_up:this.organizationRetirementEnabled&&registryStepUp,access_role_step_up:accessRoleStepUp,runtime_configuration_step_up:runtimeConfigurationStepUp,membership_invitation_step_up:membershipInvitationStepUp,console_ownership_step_up:consoleOwnershipStepUp,workspace_provisioning:Boolean(this.onboardingFlow) }));
+      response.end(JSON.stringify({ sql_review_step_up:sqlReviewStepUp, oidc: true, saml: this.samlEnabled,saml_providers:this.samlProviders, approval_step_up: approvalStepUp, registry_step_up:registryStepUp,organization_retirement_step_up:this.organizationRetirementEnabled&&registryStepUp,access_role_step_up:accessRoleStepUp,runtime_configuration_step_up:runtimeConfigurationStepUp,membership_invitation_step_up:membershipInvitationStepUp,console_ownership_step_up:consoleOwnershipStepUp,billing_account_step_up:billingAccountStepUp,billing_portal_step_up:this.billingPortalAuthorizationEnabled&&billingAccountStepUp,billing_checkout_binding_step_up:this.billingCheckoutBindingEnabled&&billingAccountStepUp,billing_checkout_step_up:this.billingCheckoutEnabled&&billingAccountStepUp,billing_checkout_inspection_step_up:this.billingCheckoutInspectionEnabled&&billingAccountStepUp,billing_checkout_resolution_step_up:this.billingCheckoutResolutionEnabled&&billingAccountStepUp,workspace_provisioning:Boolean(this.onboardingFlow) }));
       return true;
     }
     if (requestUrl.pathname === "/auth/oidc/start") {
@@ -318,7 +383,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
       if (request.method !== "POST") return this.methodNotAllowed(response);
       this.requireSameOrigin(request);
       const session = this.sessionToken(request);
-      if (session) await this.sessionStore.removeSession(this.sessionKey(session));
+      if (session) {const key=this.sessionKey(session);this.invalidateBrowser(key);await this.sessionStore.removeSession(key);}
       response.writeHead(204, { "set-cookie": this.expiredSessionCookie(), "cache-control": "no-store" });
       response.end();
       return true;
@@ -334,7 +399,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
     const key = this.sessionKey(rawSession);
     const session = await this.currentSession(key);
     if (!session || session.onboarding || session.retirement || session.expiresAt <= Date.now()) {
-      await this.sessionStore.removeSession(key);
+      this.invalidateBrowser(key);await this.sessionStore.removeSession(key);
       throw new Error("AUTHENTICATION_FAILED");
     }
     const selectedTenant = request.headers["x-veraxiv-tenant"];
@@ -351,38 +416,55 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
   }
   async revokeSamlIdentity(providerDigest:string,issuer:string,subject:string,indices:readonly string[],evidence:SamlLogoutEvidence){
     if(!this.samlProviderDigests?.has(providerDigest)||!this.sessionStore.revokeSamlIdentityWithEvidence)throw Error('SAML_IDP_LOGOUT_UNAVAILABLE');
-    return this.sessionStore.revokeSamlIdentityWithEvidence(providerDigest,issuer,subject,indices,evidence);
+    const result=await this.sessionStore.revokeSamlIdentityWithEvidence(providerDigest,issuer,subject,indices,evidence);
+    // A federated identity logout may conservatively stop that identity's
+    // attached clients, never unrelated users/tenants sharing this process.
+    this.invalidateBrowser(undefined,this.browserIdentityBinding(issuer,subject));return result;
   }
   async samlLogoutContext(request:IncomingMessage,providerDigest:string,expectedIssuer:string){
     this.requireSameOrigin(request);const token=this.sessionToken(request);if(!token)throw Error('AUTHENTICATION_FAILED');const sessionKey=this.sessionKey(token),session=await this.currentSession(sessionKey);
     if(!session||session.expiresAt<=Date.now()||session.issuer!==expectedIssuer||!session.samlBinding||session.samlBinding.providerDigest!==providerDigest)throw Error('AUTHENTICATION_FAILED');
     validateSamlSessionBinding(session.samlBinding);return Object.freeze({issuer:session.issuer,subject:session.subject,sessionKey,expiresAt:session.expiresAt,samlBinding:session.samlBinding});
   }
-  async revokeSamlSession(sessionKey:string){if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AUTHENTICATION_FAILED');await this.sessionStore.removeSession(sessionKey);return this.expiredSessionCookie();}
-  async establishFederatedSession(response: ServerResponse, issuer: string, subject: string,samlBinding?:SamlSessionBinding): Promise<void> {
+  async revokeSamlSession(sessionKey:string){if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AUTHENTICATION_FAILED');this.invalidateBrowser(sessionKey);await this.sessionStore.removeSession(sessionKey);return this.expiredSessionCookie();}
+  async establishFederatedSession(response: ServerResponse, issuer: string, subject: string,samlBinding?:SamlSessionBinding,communityRedirect?:string,communityReviewCookie?:string): Promise<void> {
+    return this.persistFederatedSession(response,issuer,subject,samlBinding,communityRedirect,communityReviewCookie);
+  }
+  async establishFencedSamlSession(response:ServerResponse,issuer:string,subject:string,samlBinding:SamlSessionBinding,generation:string):Promise<void> {
+    if(!samlBinding||typeof generation!=='string'||!this.sessionStore.putFencedSamlSession)throw Error('SAML_SESSION_ADMISSION_REFUSED');
+    return this.persistFederatedSession(response,issuer,subject,samlBinding,undefined,undefined,generation);
+  }
+  private async persistFederatedSession(response: ServerResponse, issuer: string, subject: string,samlBinding?:SamlSessionBinding,communityRedirect?:string,communityReviewCookie?:string,generation?:string): Promise<void> {
+    if(communityRedirect!==undefined){const u=new URL(communityRedirect);if(u.origin!==this.publicOrigin||u.search||u.hash||!/^\/auth\/community\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/[a-f0-9-]{36}$/.test(u.pathname))throw Error('CONFIGURATION_REDIRECT_INVALID');}
     if (issuer.length < 1 || issuer.length > 2048 || subject.length < 1 || subject.length > 512) throw new Error("AUTHENTICATION_FAILED");
     if(samlBinding!==undefined){validateSamlSessionBinding(samlBinding);if(this.samlProviderDigests!==undefined&&!this.samlProviderDigests.has(samlBinding.providerDigest))throw Error("AUTHENTICATION_FAILED");}
     else if(this.samlProviderDigests!==undefined&&issuer!==this.issuer)throw Error("AUTHENTICATION_FAILED");
     await this.membership.available(issuer, subject);
     const sessionId = randomToken(32);
     const expiresAt = Date.now() + this.sessionTtlSeconds * 1000;
-    await this.sessionStore.putSession(this.sessionKey(sessionId), { issuer, subject, expiresAt,...(samlBinding?{samlBinding}:{}) });
+    const key=this.sessionKey(sessionId);
+    if(generation!==undefined){
+      if(!samlBinding||!this.sessionStore.putFencedSamlSession)throw Error('SAML_SESSION_ADMISSION_REFUSED');
+      await this.sessionStore.putFencedSamlSession(key,{issuer,subject,expiresAt,samlBinding,samlRevocationGeneration:generation});
+    }else{
+      await this.sessionStore.putSession(key,{issuer,subject,expiresAt,...(samlBinding?{samlBinding}:{})});
+    }
     response.writeHead(303, {
-      location: new URL("/console", this.webOrigin).href,
-      "set-cookie": [this.expiredTransactionCookie(), this.sessionCookie(sessionId)],
+      location: communityRedirect??new URL("/console", this.webOrigin).href,
+      "set-cookie": [this.expiredTransactionCookie(), this.sessionCookie(sessionId),...(communityReviewCookie?[communityReviewCookie]:[])],
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     });
     response.end();
   }
 
-  private async startLogin(response: ServerResponse): Promise<true> {
+  private async startLogin(response: ServerResponse,communityCli?:CommunityCliIntent): Promise<true> {
     const state = randomToken();
     const binding = randomToken();
-    const nonce = randomToken();
+    const nonce = communityCli?await this.communityCli!.nonce(communityCli,randomToken()):randomToken();
     const verifier = randomToken(48);
     const challenge = createHash("sha256").update(verifier).digest("base64url");
-    await this.sessionStore.putTransaction(state, { binding, nonce, verifier, expiresAt: Date.now() + TX_TTL_MS });
+    await this.sessionStore.putTransaction(state, { binding, nonce, verifier, expiresAt: Date.now() + TX_TTL_MS,...(communityCli?{communityCli}:{}) });
     const authorize = new URL(this.authorizationEndpoint);
     authorize.searchParams.set("client_id", this.clientId);
     authorize.searchParams.set("redirect_uri", this.redirectUri.href);
@@ -392,6 +474,7 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
     authorize.searchParams.set("nonce", nonce);
     authorize.searchParams.set("code_challenge", challenge);
     authorize.searchParams.set("code_challenge_method", "S256");
+    if(communityCli){authorize.searchParams.set('prompt','login');authorize.searchParams.set('max_age','0');authorize.searchParams.set('acr_values','urn:veraxiv:aal2');}
     response.writeHead(302, {
       location: authorize.href,
       "set-cookie": `${TX_COOKIE}=${binding}; HttpOnly; ${this.secureCookie()}SameSite=Lax; Path=${this.redirectUri.pathname}; Max-Age=300`,
@@ -518,8 +601,12 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         const ownershipOperation=intent.operation==="propose-console-ownership";
         const roleOperation=intent.operation==="grant-role"||intent.operation==="revoke-role";
         const configOperation=intent.operation==="configure-runtime";
-        if(actor.tenantId!==intent.tenantId||actor.principalId!==intent.principalId || (configOperation
-          ?!this.runtimeConfigurationEnabled||!actor.roles.has("policy_operator")||!actor.roles.has("console_reader")
+        const operationPackConfig=intent.operation==="configure-operation-pack";
+        const billingOperation=intent.operation==="configure-billing-account"||intent.operation==="authorize-billing-portal"||intent.operation==="bind-billing-checkout"||intent.operation==="authorize-billing-checkout"||intent.operation==="inspect-billing-checkout"||intent.operation==="resolve-billing-checkout";
+        if(actor.tenantId!==intent.tenantId||actor.principalId!==intent.principalId || (billingOperation
+          ?!this.billingAccountsEnabled||(intent.operation==="resolve-billing-checkout"&&!this.billingCheckoutResolutionEnabled)||(intent.operation==="inspect-billing-checkout"&&!this.billingCheckoutInspectionEnabled)||(intent.operation==="authorize-billing-checkout"&&!this.billingCheckoutEnabled)||(intent.operation==="bind-billing-checkout"&&!this.billingCheckoutBindingEnabled)||(intent.operation==="authorize-billing-portal"&&!this.billingPortalAuthorizationEnabled)||!actor.roles.has("billing_admin")||!actor.roles.has("console_reader")
+          :configOperation||operationPackConfig
+          ?(configOperation?!this.runtimeConfigurationEnabled:!this.operationImportActivationEnabled)||!actor.roles.has("policy_operator")||!actor.roles.has("console_reader")
           :ownershipOperation
           ?!this.consoleOwnershipEnabled||!actor.roles.has("access_admin")||!actor.roles.has("console_reader")
           :invitationOperation
@@ -532,6 +619,10 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         let result:void|BrowserRetirementConfirmation;
         try{result=await this.submitRegistry(tokens.id_token,intent,actor);}
         catch(error){
+          if(['authorize-billing-portal','authorize-billing-checkout'].includes(intent.operation)&&error instanceof Error&&['BILLING_PORTAL_DISPATCH_UNCONFIRMED','BILLING_CHECKOUT_DISPATCH_UNCONFIRMED'].includes(error.message)){
+            const location=new URL('/console',this.webOrigin);location.searchParams.set('workspace',intent.tenantId);location.searchParams.set('section','Settings');location.searchParams.set(intent.operation==='authorize-billing-checkout'?'billing_checkout_request':'billing_portal_request',JSON.parse(intent.draft).idempotency_key);location.searchParams.set(intent.operation==='authorize-billing-checkout'?'billing_checkout_result':'billing_portal_result','unconfirmed');
+            response.writeHead(303,{location:location.href,'set-cookie':this.expiredRegistryCookie(),'cache-control':'no-store','referrer-policy':'no-referrer'});response.end();return true;
+          }
           throw error;
         }
         if(intent.operation==='retire-organization'){
@@ -542,6 +633,11 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         }
         const location=new URL("/console",this.webOrigin);location.searchParams.set("workspace",intent.tenantId);
         if(intent.operation==='change-channel-reviewer'){const change=JSON.parse(intent.draft);location.searchParams.set('section','Settings');location.searchParams.set('settings_section','people');location.searchParams.set('review_provider',change.provider);location.searchParams.set('review_installation',change.installation_id);}
+        if(intent.operation==='authorize-billing-checkout'){location.searchParams.set('section','Settings');location.searchParams.set('billing_checkout_request',JSON.parse(intent.draft).idempotency_key);}
+        if(intent.operation==='inspect-billing-checkout'){location.searchParams.set('section','Settings');location.searchParams.set('billing_checkout_request',JSON.parse(intent.draft).operation_key);}
+        if(intent.operation==='resolve-billing-checkout')location.searchParams.set('section','Settings');
+        if(intent.operation==='bind-billing-checkout')location.searchParams.set('section','Settings');
+        if(intent.operation==='authorize-billing-portal'){location.searchParams.set('section','Settings');location.searchParams.set('billing_portal_request',JSON.parse(intent.draft).idempotency_key);}
         response.writeHead(303,{location:location.href,"set-cookie":this.expiredRegistryCookie(),"cache-control":"no-store","referrer-policy":"no-referrer"});response.end();return true;
       }
       if(sqlReviewFlow){
@@ -581,9 +677,23 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
         response.end();
         return true;
       }
+      if(transaction.communityCli){
+        if(!this.communityCli)throw Error('CONFIGURATION_UNAVAILABLE');
+        const intent=transaction.communityCli,actor=await this.membership.resolve(this.issuer,subject,intent.tenantId);
+        const result=await this.communityCli.finish(intent,verified.payload,actor,tokens.id_token);
+        if(!result.completed)await this.establishFederatedSession(response,this.issuer,subject,undefined,result.uri,'reviewCookie' in result?result.reviewCookie:undefined);
+        else {response.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'",'set-cookie':this.expiredTransactionCookie()});response.end('<!doctype html><title>Veraxiv CLI confirmation</title><p>The requested human operation completed. Return to your CLI for the exact result.</p>');}
+        return true;
+      }
       await this.establishFederatedSession(response, this.issuer, subject);
       return true;
     } catch (failure) {
+      if(transaction.communityCli){
+        const code=failure instanceof Error?failure.message:'';
+        const status=code==='CONFIGURATION_FRESH_MFA_REQUIRED'?403:code==='CONFIGURATION_HANDOFF_TERMINAL'?409:503;
+        response.writeHead(status,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff','set-cookie':this.expiredTransactionCookie()});
+        response.end('The human operation was refused or could not be confirmed. Return to the private CLI ticket and inspect its status and the current native record before preparing another request. This callback does not dispatch an action.');return true;
+      }
       if(sqlReviewFlow){response.writeHead(503,{"content-type":"text/plain; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","set-cookie":this.expiredSqlReviewCookie()});response.end("Stored SQL could not be retrieved. Refresh the action and use the manual source check if needed. No approval or execution was requested.");return true;}
       if(registryFlow) {
         response.writeHead(503,{"set-cookie":this.expiredRegistryCookie(),"cache-control":"no-store","content-type":"text/plain; charset=utf-8","x-content-type-options":"nosniff"});
@@ -836,32 +946,41 @@ export class OidcBrowserAuthenticator implements ControlAuthenticator {
     for await(const chunk of request) {const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;if(size>12288)throw new Error("BODY_TOO_LARGE");chunks.push(bytes);}
     const source=new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));rejectDuplicateJsonKeys(source);
     const body=JSON.parse(source) as Record<string,unknown>;
-    if(!body || Array.isArray(body) || Object.keys(body).length!==3 || !["enroll","revoke","grant-role","revoke-role","configure-runtime","change-channel-reviewer","create-membership-invitation","revoke-membership-invitation","propose-console-ownership","retire-organization"].includes(String(body.operation))
+    if(!body || Array.isArray(body) || Object.keys(body).length!==3 || !["enroll","revoke","grant-role","revoke-role","configure-runtime","configure-operation-pack","change-channel-reviewer","create-membership-invitation","revoke-membership-invitation","propose-console-ownership","retire-organization","configure-billing-account","authorize-billing-portal","bind-billing-checkout","authorize-billing-checkout","inspect-billing-checkout","resolve-billing-checkout"].includes(String(body.operation))
       || typeof body.draft!=="string" || Buffer.byteLength(body.draft)>8192 || typeof body.digest!=="string")throw new Error("INVALID_BODY");
     rejectDuplicateJsonKeys(body.draft);const parsed=JSON.parse(body.draft);
     const invitationOperation=body.operation==="create-membership-invitation"||body.operation==="revoke-membership-invitation";
     const ownershipOperation=body.operation==="propose-console-ownership";
     const roleOperation=body.operation==="grant-role"||body.operation==="revoke-role";
     const configOperation=body.operation==="configure-runtime";
+    const operationPackConfig=body.operation==="configure-operation-pack";
+    const billingOperation=body.operation==="configure-billing-account"||body.operation==="authorize-billing-portal"||body.operation==="bind-billing-checkout"||body.operation==="authorize-billing-checkout"||body.operation==="inspect-billing-checkout"||body.operation==="resolve-billing-checkout";
     if(body.operation==='change-channel-reviewer'&&(!this.channelReviewersEnabled||!actor.roles.has('console_reader')))throw Error('CHANNEL_REVIEWER_UNAVAILABLE');
     if(body.operation==='retire-organization'&&!this.organizationRetirementEnabled)throw Error('ORGANIZATION_RETIREMENT_UNAVAILABLE');
-    if(configOperation?!this.runtimeConfigurationEnabled||!actor.roles.has("policy_operator")||!actor.roles.has("console_reader")
+    if(billingOperation?!this.billingAccountsEnabled||(body.operation==="resolve-billing-checkout"&&!this.billingCheckoutResolutionEnabled)||(body.operation==="inspect-billing-checkout"&&!this.billingCheckoutInspectionEnabled)||(body.operation==="authorize-billing-checkout"&&!this.billingCheckoutEnabled)||(body.operation==="bind-billing-checkout"&&!this.billingCheckoutBindingEnabled)||(body.operation==="authorize-billing-portal"&&!this.billingPortalAuthorizationEnabled)||!actor.roles.has("billing_admin")||!actor.roles.has("console_reader")
+      :configOperation||operationPackConfig?(configOperation?!this.runtimeConfigurationEnabled:!this.operationImportActivationEnabled)||!actor.roles.has("policy_operator")||!actor.roles.has("console_reader")
       :ownershipOperation?!this.consoleOwnershipEnabled||!actor.roles.has("access_admin")||!actor.roles.has("console_reader")
       :invitationOperation?!this.membershipInvitationsEnabled||!actor.roles.has("access_admin")||!actor.roles.has("console_reader")
       :roleOperation?!this.consoleAccessEnabled||!actor.roles.has("access_admin")||!actor.roles.has("console_reader"):!actor.roles.has("identity_admin"))throw new Error("FORBIDDEN");
     const runtime=configOperation?await canonicalRuntimeConfiguration(actor.tenantId,parsed):undefined;
+    const operationActivation=operationPackConfig?canonicalOperationPackActivation(actor,parsed,body.draft):undefined;
     const channel=body.operation==='change-channel-reviewer'?await canonicalChannelReviewerChange(actor.tenantId,parsed):undefined;
-    const canonical=channel?{draft:channel.source,digest:channel.digest}:runtime?{draft:runtime.source,digest:`sha256:${createHash("sha256").update(runtime.source).digest("hex")}`}
+    const canonical=operationActivation?{draft:operationActivation.draft,digest:operationActivation.digest}:channel?{draft:channel.source,digest:channel.digest}:billingOperation?(body.operation==="authorize-billing-portal"?canonicalBillingPortalDraft(actor,parsed):body.operation==="bind-billing-checkout"?canonicalBillingCheckoutBindingDraft(actor,parsed):body.operation==="authorize-billing-checkout"?canonicalBillingCheckoutDraft(actor,parsed):body.operation==="inspect-billing-checkout"?canonicalBillingCheckoutReadDraft(actor,parsed):body.operation==="resolve-billing-checkout"?canonicalBillingCheckoutResolutionDraft(actor,parsed):canonicalBillingAccountDraft(actor,parsed)):runtime?{draft:runtime.source,digest:`sha256:${createHash("sha256").update(runtime.source).digest("hex")}`}
       :body.operation==='retire-organization'?canonicalOrganizationRetirement(actor,parsed)
       :ownershipOperation?canonicalOwnershipProposal(actor,parsed)
       :invitationOperation?canonicalInvitationDraft(actor,body.operation as InvitationOperation,parsed)
       :roleOperation?canonicalConsoleAccessDraft(actor,body.operation as ConsoleAccessOperation,parsed)
       :canonicalRegistryDraft(actor,body.operation==="enroll"?"identity-enrollment":"identity-revocation-request",parsed);
-    if(canonical.draft!==body.draft || canonical.digest!==body.digest || parsed.tenant_id!==actor.tenantId
+    if(canonical.draft!==body.draft || canonical.digest!==body.digest || (operationActivation?operationActivation.activation.body.tenant_id:parsed.tenant_id)!==actor.tenantId
       || (body.operation==="enroll" && parsed.owner?.principal_id!==actor.principalId))throw new Error("INVALID_BODY");
     const intent:BrowserRegistryIntent={operation:body.operation as BrowserRegistryIntent["operation"],draft:canonical.draft,digest:canonical.digest,tenantId:actor.tenantId,principalId:actor.principalId,sessionKey:this.sessionKey(raw)};
     const state=randomToken(),binding=randomToken(),verifier=randomToken(48);
-    const nonce=`vrx-admin:${intent.operation}:${intent.digest}:${randomToken()}`;
+    // Imported publication ultimately signs the exact native operation body.
+    // The pack digest commits its definitions/metadata; never relax the native
+    // nonce verifier to accept the outer browser-intent namespace.
+    const nonceOperation=operationPackConfig?'configure-operation':intent.operation;
+    const nonceDigest=operationPackConfig?`sha256:${createHash('sha256').update(canonicalJson(parsed.body)).digest('hex')}`:intent.digest;
+    const nonce=`vrx-admin:${nonceOperation}:${nonceDigest}:${randomToken()}`;
     await this.sessionStore.putTransaction(state,{binding,nonce,verifier,expiresAt:Date.now()+TX_TTL_MS,registry:intent});
     const authorize=new URL(this.authorizationEndpoint);
     for(const [key,value] of Object.entries({client_id:this.clientId,redirect_uri:new URL("/auth/registry/callback",this.publicOrigin).href,response_type:"code",scope:"openid",state,nonce,

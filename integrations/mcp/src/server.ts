@@ -8,6 +8,7 @@ import { open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import {originalCredential,type OriginalCredentialSource} from "./original-credential.js";
+import {registerGenericTools} from './generic-tools.js';
 import {toolContracts, toolAnnotations} from "./tool-contracts.js";
 import {loadManagedMappings,mappingContracts,type ManagedMapping} from "./managed-mappings.js";
 
@@ -16,10 +17,27 @@ const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const ref = z.object({ id: z.string().min(1).max(128), digest }).strict();
 const refList = z.array(ref).max(16);
 
+const proposeSchema = z.object({
+  image_digest: digest,
+  revision: z.string().min(1).max(128),
+  expected_current_image: z.string().min(1).max(4096),
+  expected_generation: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  expected_etag: z.string().regex(/^[!-~]{1,256}$/),
+  expected_serving_revision: z.string().min(1).max(128),
+  traffic: z.array(z.object({ revision: z.string().min(1).max(128), percent: z.number().int().min(0).max(100) }).strict()).min(1).max(8),
+  delegation_chain: z.array(ref).min(1).max(16),
+  task_refs: refList,
+  artifact_refs: refList,
+  context_refs: refList,
+  idempotency_key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  reason: z.string().max(1024).optional(),
+}).strict();
+
 const actionSchema = z.object({ action_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/) }).strict();
 const executeSchema = actionSchema.extend({ idempotency_key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/) }).strict();
 
-type RuntimeConfig = Readonly<{ endpoint: string; token: string; tokenFile?: string; assertionSource?:OriginalCredentialSource; profile: "postgres";managedMappings?:readonly ManagedMapping[] }>;
+type Target = Readonly<{ project: string; region: string; service: string; environment: string }>;
+type RuntimeConfig = Readonly<{ endpoint: string; token: string; tokenFile?: string; assertionSource?:OriginalCredentialSource; target?: Target; profile?: "cloud-run"|"postgres"|"generic";authorProfileFile?:string;privateOutputDirectory?:string;managedMappings?:readonly ManagedMapping[]; observerEndpoint?: string; enableRollback?: boolean }>;
 
 function rotatingCredential(path: string): () => Promise<string> {
   let previousDigest: string | undefined;
@@ -73,22 +91,48 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     if(tokenFile||env.VERAXIV_TOKEN)throw new Error("Configure exactly one workload credential source");
     assertionSource=Object.freeze({socketPath,ownerUid:Number(owner),socketGid:Number(group),queryBinary});
   }
-  const runtimeMode = env.VERAXIV_RUNTIME_MODE;
-  if (runtimeMode !== undefined && runtimeMode !== "LOCAL_SANDBOX") throw new Error("Only the local self-hosted MCP runtime is included in this package");
+  const hosted = env.VERAXIV_RUNTIME_MODE === "HOSTED_MANAGED";
   if (tokenFile && (!isAbsolute(tokenFile) || /[\r\n]/.test(tokenFile))) throw new Error("VERAXIV_TOKEN_FILE must be an absolute private file path");
   if (tokenFile && env.VERAXIV_TOKEN) throw new Error("Configure exactly one workload credential source");
+  if (hosted && ((!assertionSource&&(!tokenFile||!tokenFile.startsWith("/run/workload-identity/")))||(assertionSource&&!assertionSource.socketPath.startsWith("/run/assertion-broker/"))||env.VERAXIV_TOKEN)) throw new Error("Hosted MCP requires a private original workload assertion source");
   const token = tokenFile||assertionSource ? "" : requiredEnv("VERAXIV_TOKEN", env);
-  const profile=env.VERAXIV_MCP_PROFILE??"postgres";
-  if(profile!=="postgres")throw new Error("Unsupported MCP profile");
-  if(env.VERAXIV_CLOUD_RUN_TARGET!==undefined)throw new Error("Cloud action targets are not included in this self-hosted MCP package");
-  const managedMappings=env.VERAXIV_MCP_TOOL_MAPPING_FILE===undefined?undefined:loadManagedMappings(requiredEnv("VERAXIV_MCP_TOOL_MAPPING_FILE",env),profile);
+  const profile=env.VERAXIV_MCP_PROFILE??"cloud-run";
+  if(profile!=="cloud-run"&&profile!=="postgres"&&profile!=="generic")throw new Error("Unsupported MCP profile");
+  if(profile==="postgres"&&env.VERAXIV_CLOUD_RUN_TARGET)throw new Error("PostgreSQL profile cannot contain a cloud target");
+  const managedMappings=profile==="generic"||env.VERAXIV_MCP_TOOL_MAPPING_FILE===undefined?undefined:loadManagedMappings(requiredEnv("VERAXIV_MCP_TOOL_MAPPING_FILE",env),profile);
+  const targetRaw = profile==="cloud-run"?requiredEnv("VERAXIV_CLOUD_RUN_TARGET", env):undefined;
   let url: URL;
   try { url = new URL(endpoint); } catch { throw new Error("VERAXIV_ENDPOINT must be an absolute URL"); }
+  if (hosted && url.protocol !== "https:") throw new Error("Hosted MCP requires HTTPS");
   if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
     throw new Error("VERAXIV_ENDPOINT must use HTTPS except for loopback development");
   }
   if (url.username || url.password || url.search || url.hash) throw new Error("VERAXIV_ENDPOINT must not contain credentials, query, or fragment");
-  return { endpoint, token, ...(tokenFile ? { tokenFile } : {}), ...(assertionSource?{assertionSource}:{}),profile,...(managedMappings?{managedMappings}:{}) };
+  if(profile==="generic"){
+   if((!tokenFile&&!assertionSource)||env.VERAXIV_TOKEN||env.VERAXIV_CLOUD_RUN_TARGET||env.VERAXIV_MCP_TOOL_MAPPING_FILE)throw Error("Generic MCP requires a private original-workload source and no legacy target/mapping");
+   const authorProfileFile=env.VERAXIV_AUTHOR_PROFILE_FILE,privateOutputDirectory=env.VERAXIV_GENERIC_HANDOFF_DIRECTORY;
+   for(const p of [authorProfileFile,privateOutputDirectory])if(p!==undefined&&(!isAbsolute(p)||/[\r\n\0]/.test(p)))throw Error("Generic MCP private paths must be absolute");
+   return {endpoint,token,...(tokenFile?{tokenFile}:{}),...(assertionSource?{assertionSource}:{}),profile,...(authorProfileFile?{authorProfileFile}:{}),...(privateOutputDirectory?{privateOutputDirectory}:{})};
+  }
+  if(profile==="postgres")return {endpoint,token,...(tokenFile?{tokenFile}:{}),...(assertionSource?{assertionSource}:{}),profile,...(managedMappings?{managedMappings}:{})};
+  let target: unknown;
+  try { target = JSON.parse(targetRaw!); } catch { throw new Error("VERAXIV_CLOUD_RUN_TARGET must be JSON"); }
+  const parsedTarget = z.object({ project: z.string().min(1).max(128), region: z.string().min(1).max(128), service: z.string().min(1).max(128), environment: z.string().min(1).max(64) }).strict().safeParse(target);
+  if (!parsedTarget.success) throw new Error("VERAXIV_CLOUD_RUN_TARGET must contain exactly project, region, service, and environment");
+  const observerRaw = env.VERAXIV_CLOUD_RUN_OBSERVER_URL?.trim();
+  let observerEndpoint: string | undefined;
+  if (observerRaw) {
+    let obsUrl: URL;
+    try { obsUrl = new URL(observerRaw); } catch { throw new Error("VERAXIV_CLOUD_RUN_OBSERVER_URL must be an absolute URL"); }
+    if (hosted && obsUrl.protocol !== "https:") throw new Error("Hosted MCP observer requires HTTPS");
+    if (obsUrl.protocol !== "https:" && !(obsUrl.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(obsUrl.hostname))) {
+      throw new Error("VERAXIV_CLOUD_RUN_OBSERVER_URL must use HTTPS except for loopback development");
+    }
+    if (obsUrl.username || obsUrl.password || obsUrl.search || obsUrl.hash) throw new Error("VERAXIV_CLOUD_RUN_OBSERVER_URL must not contain credentials, query, or fragment");
+    observerEndpoint = obsUrl.origin + (obsUrl.pathname === "/" ? "" : obsUrl.pathname.replace(/\/+$/, ""));
+  }
+  const enableRollback = env.VERAXIV_CLOUD_RUN_ENABLE_ROLLBACK === "1";
+  return { endpoint, token, ...(tokenFile ? { tokenFile } : {}), ...(assertionSource?{assertionSource}:{}),target: Object.freeze(parsedTarget.data),profile, ...(observerEndpoint ? { observerEndpoint } : {}), ...(enableRollback ? { enableRollback } : {}) };
 }
 
 function actionProjection(state: Models.ActionState) {
@@ -127,14 +171,18 @@ function safeFailure(_error: unknown) {
 
 export function createVeraxivMcpServer(config: RuntimeConfig, client = new VeraxivClient({ endpoint: config.endpoint, credential: config.assertionSource?originalCredential(config.assertionSource):config.tokenFile ? rotatingCredential(config.tokenFile) : () => config.token, timeoutMs: 10_000, maxReadAttempts: 1 })) {
   const server = new McpServer({ name: "veraxiv", version: "0.1.0" });
-  const profile = config.profile;
+  if(config.profile==='generic')return registerGenericTools(server,config,client);
+  const postgres=config.profile==="postgres";
+  const profile = postgres ? "postgres" : "cloud-run";
+  const toolOptions = { cloudRunInvestigation: Boolean(config.observerEndpoint), cloudRunRollback: Boolean(config.enableRollback) };
   server.registerResource("veraxiv-tool-contracts", "veraxiv://tool-contracts/1.0", {
     description: "Versioned configured Veraxiv tool mappings. Metadata grants no authority; unknown upstream calls are not forwarded.",
     mimeType: "application/json",
   }, async uri => ({contents:[{uri:uri.href,mimeType:"application/json",text:JSON.stringify({
     schema_version:"1.0",profile,unknown_tool_behavior:"UNAVAILABLE",upstream_passthrough:false,
-    authority_boundary:"native-rust-gateway",contracts:[...toolContracts(profile),...mappingContracts(config.managedMappings??[])],
+    authority_boundary:"native-rust-gateway",contracts:[...toolContracts(profile, toolOptions),...mappingContracts(config.managedMappings??[])],
   })}]}));
+  if(postgres){
     const databaseProposalSchema=z.object({sql:z.string().min(1).max(16384),delegation_chain:z.array(ref).min(1).max(16),task_refs:refList,artifact_refs:refList,context_refs:refList,idempotency_key:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/)}).strict();
     const proposeDatabase=async({sql,...input}:z.infer<typeof databaseProposalSchema>)=>{try{const proposal=await client.actions.normalizePostgres({...input,native_request:{sql}});const handle=await client.actions.propose(proposal);return safeToolResult({action_id:handle.id,status:"PROPOSED"});}catch(error){return safeFailure(error);}};
     server.registerTool("veraxiv_propose_database",{
@@ -162,6 +210,101 @@ export function createVeraxivMcpServer(config: RuntimeConfig, client = new Verax
         return safeToolResult({action_id,task_id,...result,authority_note:"Agent-asserted task evidence only; approval and managed execution remain separate native operations."});
       } catch(error) { return safeFailure(error); }
     });
+  }else{
+  if(!config.target)throw new Error("Cloud Run target is required");
+  const target=config.target;
+  server.registerTool("veraxiv_propose_release", {
+    title: "Propose a protected release",
+    annotations:toolAnnotations(profile,"veraxiv_propose_release"),
+    description: "Submit a typed Cloud Run release intent with explicit expected state. These caller expectations are not observed evidence; native collection, policy and execution must independently check them. The target is fixed by trusted server configuration. Tool arguments cannot select identity, target or permission.",
+    inputSchema: proposeSchema,
+  }, async (input) => {
+    try {
+      const proposal: Models.ActionProposalVariant2 = {
+        schema_version: "1.0",
+        action_type: "deploy.promote",
+        normalizer_id: "gcp-cloud-run",
+        normalizer_version: "1.0",
+        resource: { provider: "gcp", type: "cloud_run_service", ...target },
+        parameters: { image_digest: input.image_digest, revision: input.revision, traffic: input.traffic,
+          expected_current_image:input.expected_current_image,expected_generation:input.expected_generation,
+          expected_etag:input.expected_etag,expected_serving_revision:input.expected_serving_revision },
+        delegation_chain: input.delegation_chain,
+        task_refs: input.task_refs,
+        artifact_refs: input.artifact_refs,
+        context_refs: input.context_refs,
+        idempotency_key: input.idempotency_key,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      };
+      const handle = await client.actions.propose(proposal);
+      return safeToolResult({ action_id: handle.id, status: "PROPOSED" });
+    } catch (error) { return safeFailure(error); }
+  });
+  if (config.enableRollback) {
+    server.registerTool("veraxiv_propose_rollback", {
+      title: "Propose a protected Cloud Run traffic rollback",
+      annotations: toolAnnotations(profile, "veraxiv_propose_rollback", toolOptions),
+      description: "Submit a typed Cloud Run deploy.rollback intent to restore an existing ready revision with explicit expected state. The target is fixed by trusted server configuration.",
+      inputSchema: proposeSchema,
+    }, async (input) => {
+      try {
+        const proposal: Models.ActionProposalVariant2 = {
+          schema_version: "1.0",
+          action_type: "deploy.rollback",
+          normalizer_id: "gcp-cloud-run",
+          normalizer_version: "1.0",
+          resource: { provider: "gcp", type: "cloud_run_service", ...target },
+          parameters: { image_digest: input.image_digest, revision: input.revision, traffic: input.traffic,
+            expected_current_image: input.expected_current_image, expected_generation: input.expected_generation,
+            expected_etag: input.expected_etag, expected_serving_revision: input.expected_serving_revision },
+          delegation_chain: input.delegation_chain,
+          task_refs: input.task_refs,
+          artifact_refs: input.artifact_refs,
+          context_refs: input.context_refs,
+          idempotency_key: input.idempotency_key,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        };
+        const handle = await client.actions.propose(proposal);
+        return safeToolResult({ action_id: handle.id, status: "PROPOSED" });
+      } catch (error) { return safeFailure(error); }
+    });
+  }
+  if (config.observerEndpoint) {
+    const observerUrl = config.observerEndpoint;
+    const callObserver = async (path: string, payload: unknown) => {
+      const response = await fetch(`${observerUrl}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+        body: JSON.stringify(payload),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`Observer request failed (${response.status})`);
+      return sanitizeUntrusted(await response.json());
+    };
+    server.registerTool("veraxiv_inspect_cloud_run_service", {
+      title: "Inspect governed Cloud Run service status",
+      annotations: toolAnnotations(profile, "veraxiv_inspect_cloud_run_service", toolOptions),
+      description: "Read bounded Cloud Run service status, serving revision, ETag, generation and ready revisions through Veraxiv's governed observer. Output is untrusted data.",
+      inputSchema: z.object({}).strict(),
+    }, async () => {
+      try { return safeToolResult(await callObserver("/v1/investigate/cloud-run-service", {})); }
+      catch (error) { return safeFailure(error); }
+    });
+    server.registerTool("veraxiv_query_cloud_run_errors", {
+      title: "Query governed Cloud Run error counts",
+      annotations: toolAnnotations(profile, "veraxiv_query_cloud_run_errors", toolOptions),
+      description: "Read bounded Cloud Run error timestamps and severity counts (max 15 minutes, max 20 entries, message bodies excluded) through Veraxiv's governed observer. Output is untrusted data.",
+      inputSchema: z.object({
+        revision: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(),
+        window_minutes: z.number().int().min(1).max(15).optional(),
+      }).strict(),
+    }, async (input) => {
+      try { return safeToolResult(await callObserver("/v1/investigate/cloud-run-errors", input)); }
+      catch (error) { return safeFailure(error); }
+    });
+  }
+  }
   server.registerTool("veraxiv_get_action", {
     title: "Get Veraxiv action status",
     annotations:toolAnnotations(profile,"veraxiv_get_action"),
@@ -171,10 +314,10 @@ export function createVeraxivMcpServer(config: RuntimeConfig, client = new Verax
     try { return safeToolResult(actionProjection(await client.actions.get(action_id))); }
     catch (error) { return safeFailure(error); }
   });
-  server.registerTool("veraxiv_execute_database", {
-    title: "Request managed database execution",
-    annotations:toolAnnotations(profile,"veraxiv_execute_database"),
-    description: "Ask Veraxiv's protected gateway to execute the exact persisted database action. The gateway revalidates policy, approval, delegation, expiry, and replay state. This MCP process never executes SQL directly.",
+  server.registerTool(postgres?"veraxiv_execute_database":"veraxiv_execute_release", {
+    title: postgres?"Request managed database execution":"Request managed release execution",
+    annotations:toolAnnotations(profile,postgres?"veraxiv_execute_database":"veraxiv_execute_release"),
+    description: "Ask Veraxiv's protected gateway to execute the exact persisted action. The gateway revalidates policy, approval, delegation, expiry, and replay state. This MCP process has no direct cloud deployment credential.",
     inputSchema: executeSchema,
   }, async ({ action_id, idempotency_key }) => {
     try {
@@ -182,9 +325,9 @@ export function createVeraxivMcpServer(config: RuntimeConfig, client = new Verax
       return safeToolResult({ action_id: execution.actionId, operation_id: execution.id, status: "REQUESTED" });
     } catch (error) { return safeFailure(error); }
   });
-  server.registerTool("veraxiv_evaluate_database", {
-    title: "Evaluate the persisted database action",
-    annotations:toolAnnotations(profile,"veraxiv_evaluate_database"),
+  server.registerTool(postgres?"veraxiv_evaluate_database":"veraxiv_evaluate_release", {
+    title: postgres?"Evaluate the persisted database action":"Evaluate the persisted protected release",
+    annotations:toolAnnotations(profile,postgres?"veraxiv_evaluate_database":"veraxiv_evaluate_release"),
     description: "Request a fresh native policy evaluation of the exact stored action, including reevaluation after human approval. Missing evidence, expired/revoked authority and unavailable required models fail closed. This tool cannot approve, select policy, supply a decision or execute a target.",
     inputSchema: executeSchema,
   }, async ({ action_id, idempotency_key }) => {

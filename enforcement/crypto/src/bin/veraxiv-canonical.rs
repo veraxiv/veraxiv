@@ -10,6 +10,9 @@ fn run() -> veraxiv_crypto::Result<Vec<u8>> {
     match args.as_slice() {
         [] => veraxiv_crypto::canonicalize(&raw),
         [kind] => Ok(veraxiv_crypto::object_digest(kind, &raw)?.into_bytes()),
+        [flag, kind] if flag == "--v2" => {
+            Ok(veraxiv_crypto::object_digest_v2(kind, &raw)?.into_bytes())
+        }
         _ => Err(veraxiv_crypto::Error::Domain),
     }
 }

@@ -5,7 +5,7 @@ import type { ControlAuthenticator } from "./server.js";
 import type { Role, TrustedControlContext } from "./policy-lifecycle.js";
 import type {ConsoleEpochVerifier,ConsoleRootVerifier} from "./console-access-verification.js";
 
-const roles = new Set<Role>(["policy_author", "policy_reviewer", "policy_publisher", "policy_operator", "console_reader", "incident_responder", "operational_ingestor", "privacy_admin", "identity_admin", "access_admin"]);
+const roles = new Set<Role>(["policy_author", "policy_reviewer", "policy_publisher", "policy_operator", "console_reader", "incident_responder", "operational_ingestor", "privacy_admin", "identity_admin", "access_admin", "billing_admin"]);
 const tenantPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export type OidcControlConfig = Readonly<{
@@ -22,7 +22,7 @@ export class PostgresConsoleMembershipResolver {
   }
   private async context(row:{tenant_id:string;principal_id:string;roles:string[];epochs?:unknown;root?:unknown},issuer:string,subject:string):Promise<TrustedControlContext> {
     if(!tenantPattern.test(row.tenant_id)||!tenantPattern.test(row.principal_id)||!Array.isArray(row.roles)
-      ||row.roles.length>10||new Set(row.roles).size!==row.roles.length||row.roles.some((role)=>!roles.has(role as Role)))
+      ||row.roles.length>11||new Set(row.roles).size!==row.roles.length||row.roles.some((role)=>role==="billing_admin"||!roles.has(role as Role)))
       throw new Error("AUTHENTICATION_FAILED");
     const granted=new Set<Role>(row.roles as Role[]);
     if(this.epochVerifier){

@@ -10,10 +10,16 @@ import {rejectDuplicateJsonKeys} from "./strict-json.js";
 import {TextDecoder} from "node:util";
 import type { Pool, PoolClient } from "pg";
 import type { ActionReviewSource, ActionSnapshot, AgentConsoleRecord, ApprovalConsoleRecord, DelegationConsoleRecord, EnrollmentContext, EvidenceSearch, FleetOverview, IdentityChange, IntegrationUsage, Incident, IncidentExportAudit, LifecycleMetric, OperationalAudit, OperationalMetricRow, OperationalStore, ReceiptImport } from "./operations.js";
-import { buildInclusionProof, inclusionProofTree, receiptLeafHash, verifyReceiptBundle, type EvidenceRecord, type EvidenceVerificationStatus } from "./evidence.js";
+import { assembleGenericReceiptBundle, buildInclusionProof, inclusionProofTree, receiptLeafHash, verifyGenericReceiptBundle, verifyReceiptBundle, type EvidenceRecord, type EvidenceVerificationStatus } from "./evidence.js";
 import { policyDecisionEnvelopeDigest } from "./decision-verification.js";
 import type {ConsoleEpochVerifier,ConsoleRootVerifier} from "./console-access-verification.js";
 import type {ApprovalDeliveryAttempt,ChannelDeliveryAttempt,AllChannelDeliveryAttempt} from './approval-delivery-history.js';
+
+// pg_settings reports statement_timeout in milliseconds. Preserve any
+// stricter session or role setting; zero means that no limit is configured.
+const limitEvidenceStatement = `SELECT set_config('statement_timeout',
+  CASE WHEN setting::bigint = 0 OR setting::bigint > 5000 THEN '5000' ELSE setting END, true)
+  FROM pg_settings WHERE name = 'statement_timeout'`;
 
 /** Tenant-RLS PostgreSQL projection for console actions and incident investigations. */
 export class PostgresOperationalStore implements OperationalStore {
@@ -615,8 +621,46 @@ export class PostgresOperationalStore implements OperationalStore {
   async listEvidence(tenantId: string, query = "", limit = 25, filters: EvidenceSearch = {}): Promise<readonly EvidenceRecord[]> {
     return this.readEvidence(tenantId,query,limit,filters);
   }
-  private async readEvidence(tenantId: string, query: string, limit: number, filters: EvidenceSearch,position?:EvidenceHistoryPosition): Promise<readonly EvidenceRecord[]> {
+  async listEvidenceByReceiptIds(tenantId:string,receiptIds:readonly string[]):Promise<readonly EvidenceRecord[]> {
+    if(!Array.isArray(receiptIds)||receiptIds.length<1||receiptIds.length>20||new Set(receiptIds).size!==receiptIds.length||receiptIds.some(id=>typeof id!=='string'||!id.length||id.length>128||/[\r\n]/.test(id)||!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)))throw Error('INVALID_EVIDENCE_QUERY');
+    const deadline=performance.now()+5_000;
+    const legacy=await this.readEvidence(tenantId,'',21,{},undefined,receiptIds).catch(()=>{throw Error('EVIDENCE_UNAVAILABLE');});
+    const ids=receiptIds.filter(id=>/^v2:[a-f0-9]{64}$/.test(id));
+    if(!ids.length)return legacy;
+    return this.withTenant(tenantId,async client=>{
+      await client.query(limitEvidenceStatement);
+      const selected=await client.query<{action_id:string;authorization_id:string;receipt_id:string;committed_at:Date|string;bundle:unknown;commitment:unknown}>(
+        'SELECT action_id,authorization_id,receipt_id,committed_at,bundle,commitment FROM vrx_execution_private.generic_console_receipts($1,$2)',[tenantId,ids]);
+      if(selected.rows.length>ids.length||new Set(selected.rows.map(row=>row.receipt_id)).size!==selected.rows.length||selected.rows.some(row=>!ids.includes(row.receipt_id)))throw Error('EVIDENCE_UNAVAILABLE');
+      const results=[...legacy];
+      for(const row of selected.rows){
+        const matches=legacy.filter(item=>item.receiptId===row.receipt_id);
+        if(matches.length!==1)throw Error('EVIDENCE_UNAVAILABLE');
+        const logged=matches[0]!;
+        // The generic source supersedes any legacy projection with the same
+        // identifier.  Legacy checks, diagnostics and bundle describe a
+        // different verification and must not accompany the generic status.
+        const base:EvidenceRecord=Object.freeze({receiptId:logged.receiptId,actionId:logged.actionId,actionDigest:logged.actionDigest,receiptDigest:logged.receiptDigest,logId:logged.logId,treeSize:logged.treeSize,appendedAt:logged.appendedAt,status:'INVALID'});
+        let projected:EvidenceRecord;
+        try {
+          const bundle=assembleGenericReceiptBundle({tenantId,actionId:row.action_id,receiptId:row.receipt_id,authorizationId:row.authorization_id,status:'COMMITTED',bundle:row.bundle,commitment:row.commitment});
+          const transparency=bundle.transparency as {checkpoint:{payload:{log_id:string}};inclusion:{leaf_index:number}};
+          const disclosure=bundle.disclosure as {payload:{action_digest:string}};
+          const commitment=row.commitment as {receipt_digest:string};
+          if(logged.logId!==transparency.checkpoint.payload.log_id||logged.treeSize!==transparency.inclusion.leaf_index+1||logged.receiptDigest!==commitment.receipt_digest||typeof disclosure.payload.action_digest!=='string'||!/^sha256:[0-9a-f]{64}$/.test(disclosure.payload.action_digest))throw Error('MISMATCH');
+          const remaining=Math.min(3_000,Math.floor(deadline-performance.now()));
+          const verified=remaining<1?{status:'UNAVAILABLE' as const}:verifyGenericReceiptBundle(tenantId,bundle,remaining);
+          projected=Object.freeze({...base,actionId:row.action_id,actionDigest:disclosure.payload.action_digest,status:performance.now()>=deadline?'UNAVAILABLE':verified.status});
+        } catch { projected=base; }
+        results.splice(results.indexOf(logged),1,projected);
+      }
+      return Object.freeze(results);
+    }).catch(()=>{throw Error('EVIDENCE_UNAVAILABLE');});
+  }
+  private async readEvidence(tenantId: string, query: string, limit: number, filters: EvidenceSearch,position?:EvidenceHistoryPosition,receiptIds?:readonly string[]): Promise<readonly EvidenceRecord[]> {
+    const batchDeadline = receiptIds ? performance.now()+5_000 : undefined;
     return this.withTenant(tenantId, async (client) => {
+      if (receiptIds) await client.query(limitEvidenceStatement);
       const selected = await client.query<{
         log_id: string; tree_size: string; receipt_id: string; receipt_digest: string; envelope: Buffer; appended_at: Date | string;
       }>(
@@ -626,6 +670,7 @@ export class PostgresOperationalStore implements OperationalStore {
            LEFT JOIN vrx_execution.actions a ON a.tenant_id=l.tenant_id AND a.action_id=r.payload->>'action_id'
           WHERE l.tenant_id=$1 AND ($2='' OR l.receipt_id=$2 OR r.payload->>'action_id'=$2)
             AND ($4::text IS NULL OR l.receipt_id=$4)
+            AND ($19::text[] IS NULL OR l.receipt_id=ANY($19::text[]))
             AND ($5::text IS NULL OR r.payload->>'action_id'=$5)
             AND ($6::text IS NULL OR r.payload->>'principal_id'=$6)
             AND ($7::text IS NULL OR r.payload->>'agent_id'=$7)
@@ -645,7 +690,7 @@ export class PostgresOperationalStore implements OperationalStore {
         [tenantId, query, Math.max(1, Math.min(position?26:25, limit)), filters.receiptId ?? null, filters.actionId ?? null,
           filters.principalId ?? null, filters.agentId ?? null, filters.resource ?? null, filters.policyDigest ?? null,
           filters.ticketId ?? null, filters.commit ?? null, filters.executionStatus ?? null, filters.reconciliationStatus ?? null,
-          filters.from ?? null, filters.to ?? null, position?JSON.stringify(position.heads):null,position?.after?.logId??null,position?.after?.treeSize??null],
+          filters.from ?? null, filters.to ?? null, position?JSON.stringify(position.heads):null,position?.after?.logId??null,position?.after?.treeSize??null,receiptIds??null],
       );
       const byLog = new Map<string, { treeSize: number; hashes: string[]; tree?:ReturnType<typeof inclusionProofTree>;checkpoint?: Buffer; checkpointRoot?: string; proofUnavailable?: boolean }>();
       const results: EvidenceRecord[] = [];
@@ -713,7 +758,7 @@ export class PostgresOperationalStore implements OperationalStore {
         const bundle: Record<string, unknown> = {
           schema_version: "1.0", receipt, inclusion: { log_id: row.log_id, leaf_index: index, tree_size: log.treeSize, siblings: proof.siblings }, checkpoint: checkpointEnvelope,
         };
-        if (query || filters.receiptId || filters.actionId) {
+        if (query || filters.receiptId || filters.actionId || receiptIds) {
           // Exact receipt disclosure only. Each artifact is fetched from its
           // tenant-RLS source; absence remains absence for the verifier.
           const action = await client.query<{ intent: unknown; action_digest: string; decision_envelope: unknown; decision_digest: string }>(
@@ -811,9 +856,10 @@ export class PostgresOperationalStore implements OperationalStore {
         } else if (facts.evidence_root === "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") {
           bundle.evidence = [];
         }
-        const verification = proof.root_hash === log.checkpointRoot
-          ? verifyReceiptBundle(tenantId, bundle)
-          : { status: "INVALID" as const };
+        const remaining = batchDeadline === undefined ? 3_000 : Math.min(3_000,Math.floor(batchDeadline-performance.now()));
+        let verification = proof.root_hash !== log.checkpointRoot ? {status:"INVALID" as const}
+          : remaining < 1 ? {status:"UNAVAILABLE" as const} : verifyReceiptBundle(tenantId,bundle,remaining);
+        if(batchDeadline!==undefined && performance.now()>=batchDeadline)verification={status:"UNAVAILABLE" as const};
         const serializedBundle = query || filters.receiptId ? JSON.stringify(bundle) : undefined;
         const bundleWithinLimit = serializedBundle !== undefined && Buffer.byteLength(serializedBundle, "utf8") <= 1_048_576;
         results.push(Object.freeze({

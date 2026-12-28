@@ -30,6 +30,7 @@ pub enum RequestedRole {
     OperationalIngestor,
     PrivacyAdmin,
     IdentityAdmin,
+    BillingAdmin,
 }
 impl RequestedRole {
     pub fn as_str(self) -> &'static str {
@@ -43,6 +44,7 @@ impl RequestedRole {
             Self::OperationalIngestor => "operational_ingestor",
             Self::PrivacyAdmin => "privacy_admin",
             Self::IdentityAdmin => "identity_admin",
+            Self::BillingAdmin => "billing_admin",
         }
     }
 }

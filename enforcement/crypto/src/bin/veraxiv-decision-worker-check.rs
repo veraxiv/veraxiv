@@ -143,16 +143,36 @@ fn run() -> Result<(), ()> {
                 "summary":summary,"provider_id":profile.provider_id,"provider_model":profile.provider_model,"provider_version":profile.provider_version,
                 "configuration_revision":witness.revision,"configuration_witness_digest":veraxiv_crypto::raw_digest(&witness_raw),"created_at":body["completed_at"]})
         } else {
-            let (value,probability) = if projected["output_type"]=="choice" {
-                let rubric=veraxiv_crypto::choice_decision::ChoiceRubric::from_schema(&projected["output_schema"]).map_err(|_|())?;
-                (rubric.finish(&body["typed_observation"]).map_err(|_|())?,None)
-            } else if projected["output_type"]=="score" {
-                let rubric=veraxiv_crypto::score_decision::ScoreRubric::from_contract(&projected["output_schema"],body["request"]["contract"]["definition"]["semantics"].as_str().ok_or(())?).map_err(|_|())?;
-                (rubric.finish(&body["typed_observation"]).map_err(|_|())?,None)
+            let (value, probability) = if projected["output_type"] == "choice" {
+                let rubric = veraxiv_crypto::choice_decision::ChoiceRubric::from_schema(
+                    &projected["output_schema"],
+                )
+                .map_err(|_| ())?;
+                (
+                    rubric.finish(&body["typed_observation"]).map_err(|_| ())?,
+                    None,
+                )
+            } else if projected["output_type"] == "score" {
+                let rubric = veraxiv_crypto::score_decision::ScoreRubric::from_contract(
+                    &projected["output_schema"],
+                    body["request"]["contract"]["definition"]["semantics"]
+                        .as_str()
+                        .ok_or(())?,
+                )
+                .map_err(|_| ())?;
+                (
+                    rubric.finish(&body["typed_observation"]).map_err(|_| ())?,
+                    None,
+                )
             } else {
-                let probability=body["probability"].as_f64().ok_or(())?;
-                if !probability.is_finite()||!(0.0..=1.0).contains(&probability){return Err(());}
-                (serde_json::json!({"value":{"type":"binary","value":probability>=0.5},"confidence":probability.max(1.0-probability)}),Some(probability))
+                let probability = body["probability"].as_f64().ok_or(())?;
+                if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+                    return Err(());
+                }
+                (
+                    serde_json::json!({"value":{"type":"binary","value":probability>=0.5},"confidence":probability.max(1.0-probability)}),
+                    Some(probability),
+                )
             };
             veraxiv_contracts::validate_against_schema(&projected["output_schema"], &value)
                 .map_err(|_| ())?;
@@ -171,7 +191,9 @@ fn run() -> Result<(), ()> {
    "value":value["value"],"confidence":value["confidence"],"input_digest":projected["input_digest"],
    "created_at":body["started_at"],"expires_at":expiry.to_rfc3339_opts(SecondsFormat::Millis,true),"verification_state":"unverified",
    "attempts":[{"attempt":1,"started_at":body["started_at"],"completed_at":body["completed_at"],"outcome":"received"}]});
-            if let Some(probability)=probability { signal["probability"]=serde_json::json!(probability); }
+            if let Some(probability) = probability {
+                signal["probability"] = serde_json::json!(probability);
+            }
             veraxiv_contracts::validate("decision-signal-v1-1", &signal).map_err(|_| ())?;
             signal
         }

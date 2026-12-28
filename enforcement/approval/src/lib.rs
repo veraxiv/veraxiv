@@ -9,6 +9,8 @@ use std::{collections::HashSet, fmt};
 #[cfg(test)]
 use veraxiv_crypto::LocalSigner;
 pub mod sql_review_audit;
+pub mod generic;
+mod continuity;
 use veraxiv_crypto::signing::ScopedSigner;
 use veraxiv_crypto::{TrustedKey, canonicalize_value, object_digest, raw_digest};
 use veraxiv_identity::{Profile, verification::KeySet};
@@ -343,7 +345,7 @@ impl ApprovalStore {
         let verified = self
             .auth
             .keys
-            .verify(
+            .verify_human_session(
                 bearer,
                 &self.auth.profile,
                 now_seconds,
@@ -386,6 +388,7 @@ impl ApprovalStore {
         Read: FnOnce() -> Result<Value>,
         Audit: FnOnce(&mut Transaction<'_>, &str, &ApprovalContext, &str, &Value) -> Result<()>,
     {
+        let capture = continuity::Request::load()?;
         if !valid_context_digest(context)
             || !matches!(
                 context.action_type.as_str(),
@@ -419,9 +422,11 @@ impl ApprovalStore {
         let issuer = claims["iss"].as_str().ok_or(Error::Authentication)?;
         let subject = claims["sub"].as_str().ok_or(Error::Authentication)?;
         let auth = &self.auth;
+        let owner = capture.map(|owner| owner.acquire(&mut self.client, &context.tenant_id)).transpose()?;
         let mut tx = self.client.transaction().map_err(|_| Error::Storage)?;
         tx.batch_execute("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'")
             .map_err(|_| Error::Storage)?;
+        let capture = owner.map(|owner| owner.capture(&mut tx)).transpose()?;
         let reviewer = resolve_reviewer(&mut tx, issuer, subject, &self.auth.audience)?;
         authorize_reviewer(&reviewer, context)?;
         let projection = read()?;
@@ -473,7 +478,7 @@ impl ApprovalStore {
             u64::try_from(Utc::now().timestamp()).map_err(|_| Error::Authentication)?;
         let verified = auth
             .keys
-            .verify(
+            .verify_human_session(
                 bearer,
                 &auth.profile,
                 now_seconds,
@@ -496,11 +501,14 @@ impl ApprovalStore {
             &raw_digest(bearer.as_bytes()),
             &projection,
         )?;
+        let prepared = capture.map(|capture| capture.prepare(
+            &mut tx, continuity::SQL_ACCESS, 1, &context.tenant_id, &context.action_id,
+        )).transpose()?;
         let now_seconds =
             u64::try_from(Utc::now().timestamp()).map_err(|_| Error::Authentication)?;
         let verified = auth
             .keys
-            .verify(
+            .verify_human_session(
                 bearer,
                 &auth.profile,
                 now_seconds,
@@ -516,7 +524,7 @@ impl ApprovalStore {
             self.decision_p256_enabled,
         )
         .map_err(|_| Error::Expired)?;
-        tx.commit().map_err(|_| Error::Storage)?;
+        continuity::commit(tx, prepared)?;
         Ok(projection)
     }
 
@@ -544,6 +552,7 @@ impl ApprovalStore {
         signer: &dyn ScopedSigner,
         p256_enabled: bool,
     ) -> Result<Submission> {
+        let capture = continuity::Request::load()?;
         validate_request(request, context)?;
         if !valid_context_digest(context) {
             return Err(Error::Request);
@@ -577,7 +586,9 @@ impl ApprovalStore {
         } else {
             vec![]
         };
+        let owner = capture.map(|owner| owner.acquire(&mut self.client, &context.tenant_id)).transpose()?;
         let mut tx = self.client.transaction().map_err(|_| Error::Storage)?;
+        let capture = owner.map(|owner| owner.capture(&mut tx)).transpose()?;
         // Approval submission and reevaluation publication share this
         // tenant/action lock. Acquire it before reviewer row locks so both
         // paths use the same lock order and a concurrent approval cannot be
@@ -644,12 +655,21 @@ impl ApprovalStore {
                 if existing.get::<_,&str>("request_digest")!=request_digest { return Err(Error::Conflict); }
                 let prior:Value=existing.get("envelope");
                 let state=state_for_disposition(prior["payload"]["disposition"].as_str().ok_or(Error::Storage)?);
-                tx.commit().map_err(|_|Error::Storage)?;
+                let prepared = capture.map(|capture| capture.prepare(
+                    &mut tx, continuity::APPROVALS, 0, &context.tenant_id, &context.action_id,
+                )).transpose()?;
+                continuity::commit(tx, prepared)?;
                 return Ok(Submission{envelope:prior,state,replayed:true});
             }
             return Err(Error::Conflict);
         }
-        tx.commit().map_err(|_| Error::Storage)?;
+        let prepared = capture.map(|capture| capture.prepare(
+            &mut tx, continuity::APPROVALS, inserted, &context.tenant_id, &context.action_id,
+        )).transpose()?;
+        if prepared.is_some() && expires <= Utc::now() {
+            return Err(Error::Expired);
+        }
+        continuity::commit(tx, prepared)?;
         let state = state_for_disposition(disposition);
         Ok(Submission {
             envelope,
@@ -689,9 +709,17 @@ fn validate_request(request: &Value, context: &ApprovalContext) -> Result<()> {
         || context.max_ttl_ms > 7_200_000
         || ![
             "local.conformance",
+            "deploy.promote",
+            "deploy.create",
             "secret.read",
+            "deploy.rollback",
+            "cloud.resource.delete",
+            "code.merge",
+            "artifact.publish",
+            "iam.role.grant",
             "database.delete",
             "database.write",
+            "kubernetes.deployment.image.update",
         ]
         .contains(&context.action_type.as_str())
     {
@@ -881,7 +909,7 @@ fn resolve_reviewer(
             "SELECT tenant_id,principal_id,roles,scope,principal_type,principal_status,tenant_status,reviewer_status FROM vrx_approval_private.authorize_reviewer($1,$2,$3)",
             &[&issuer, &subject, &audience],
         )
-        .map_err(|_| Error::Storage)?
+        .map_err(|e| { eprintln!("generic_review_storage:resolve:{}",e.code().map_or("CLIENT",|c|c.code()));Error::Storage })?
         .ok_or(Error::Forbidden)?;
     if row.get::<_, &str>("principal_type") != "human"
         || row.get::<_, &str>("principal_status") != "active"
@@ -922,7 +950,24 @@ fn scope_covers(scope: &Value, context: &ApprovalContext) -> bool {
     if context.action_type=="secret.read" && !constraints.iter().any(|constraint|constraint["type"]=="secret_read") {
         return false;
     }
+    if context.action_type=="code.release" && !constraints.iter().any(|constraint|constraint["type"]=="release_tag") {return false;}
     constraints.iter().all(|constraint| {
+        if constraint["type"]=="release_tag" {
+            use veraxiv_action_domains::github_release::{ReleaseTagScope,ReleaseTagTarget,NewReleaseTagRequest};
+            if context.action_type!="code.release"||constraint.as_object().is_none_or(|fields|fields.len()!=4){return false;}
+            let Ok(limits)=serde_json::from_value::<ReleaseTagScope>(json!({"tags":constraint["tags"],"commit_shas":constraint["commit_shas"],"artifact_digests":constraint["artifact_digests"]})) else{return false;};
+            let preconditions=&context.decision_context["target_preconditions"];
+            let Ok(target)=ReleaseTagTarget::from_resource(&preconditions["resource"]) else{return false;};
+            if target.resource_id().ok().as_deref()!=Some(context.resource_id.as_str())||target.environment!=context.environment{return false;}
+            let parameters=&preconditions["parameters"];
+            if parameters.as_object().is_none_or(|fields|fields.len()!=5)||parameters["operation"]!="CREATE_NEW_RELEASE_TAG"{return false;}
+            let Some(reference)=parameters["source_configuration_reference"].as_str().and_then(|value|value.strip_prefix("github-release-")) else{return false;};
+            if !valid_digest(&format!("sha256:{reference}")){return false;}
+            let Ok(request)=serde_json::from_value::<NewReleaseTagRequest>(json!({"target":target,"expected_merge_commit":parameters["expected_merge_commit"],"expected_pr_head_commit":parameters["expected_pr_head_commit"],"artifact_digest":parameters["artifact_digest"]})) else{return false;};
+            let Some(artifacts)=preconditions["artifact_refs"].as_array().filter(|values|values.len()==1) else{return false;};
+            if artifacts[0]["digest"]!=request.artifact_digest||artifacts[0]["id"].as_str().is_none_or(|value|!valid_id(value)){return false;}
+            return limits.covers(&request).unwrap_or(false);
+        }
         if constraint["type"]=="secret_read" {
             if context.action_type!="secret.read" || constraint.as_object().is_none_or(|fields|fields.len()!=4) {return false;}
             let parameters=&context.decision_context["target_preconditions"]["parameters"];
@@ -1118,7 +1163,7 @@ mod tests {
     fn approval_custody_p256_retired_key_refuses_issuance() { assert!(p256_approval(true, true).is_err()); }
 
     fn scope() -> Value {
-        json!({"actions":["local.conformance"],"constraints":[],"resources":["api-prod"],"environments":["production"],"tasks":["task-1"]})
+        json!({"actions":["deploy.promote"],"constraints":[],"resources":["api-prod"],"environments":["production"],"tasks":["task-1"]})
     }
     fn context() -> ApprovalContext {
         let policy_decision_envelope = b"signed policy decision fixture".to_vec();
@@ -1127,7 +1172,7 @@ mod tests {
         let required_roles: [String; 1] = ["release-manager".into()];
         let decision_context = json!({
             "tenant_id":"tenant-a","action_id":"act-1","action_digest":format!("sha256:{}","a".repeat(64)),
-            "action_type":"local.conformance","resource_id":"api-prod","environment":"production","task_ids":["task-1"],
+            "action_type":"deploy.promote","resource_id":"api-prod","environment":"production","task_ids":["task-1"],
             "initiating_principal_id":"human-initiator",
             "policy_bundle_digest":policy_bundle_digest,"activation_generation":activation_generation,
             "required_approval_roles":required_roles,"delegation_state_digest":format!("sha256:{}","e".repeat(64)),
@@ -1145,7 +1190,7 @@ mod tests {
             policy_decision_envelope,
             policy_bundle_digest,
             activation_generation,
-            action_type: "local.conformance".into(),
+            action_type: "deploy.promote".into(),
             resource_id: "api-prod".into(),
             environment: "production".into(),
             task_ids: vec!["task-1".into()],
@@ -1160,6 +1205,40 @@ mod tests {
 
     // Pure reviewer-constraint fixtures; full original MFA is exercised by the
     // isolated S33 workflow, not manufactured by these contexts.
+    fn release_review_fixture()->(ApprovalContext,Value){
+        let intent:Value=serde_json::from_str(include_str!("../../../tests/product/fixtures/github-new-release-intent.json")).unwrap();
+        let mut c=context();c.action_type="code.release".into();c.resource_id=veraxiv_action_domains::delegation_resource_id("code.release",&intent["resource"]).unwrap();c.environment="release".into();c.task_ids=vec!["VRX-814".into()];
+        c.decision_context["action_type"]=json!(c.action_type);c.decision_context["resource_id"]=json!(c.resource_id);c.decision_context["environment"]=json!(c.environment);c.decision_context["task_ids"]=json!(c.task_ids);
+        c.decision_context["target_preconditions"]=json!({"resource":intent["resource"],"parameters":intent["parameters"],"artifact_refs":intent["artifact_refs"],"context_refs":[]});
+        c.decision_context_digest=raw_digest(&veraxiv_crypto::canonicalize_value(&c.decision_context).unwrap());
+        let s=json!({"actions":["code.release"],"resources":[c.resource_id],"environments":[c.environment],"tasks":c.task_ids,"constraints":[{"type":"release_tag","tags":["v1.2.3"],"commit_shas":["b".repeat(40)],"artifact_digests":[format!("sha256:{}","d".repeat(64))]}]});(c,s)
+    }
+    #[test]
+    fn release_tag_review_scope_covers_exact_tag_commit_artifact_and_target() {
+        let(c,s)=release_review_fixture();assert!(scope_covers(&s,&c));
+    }
+    #[test]
+    fn release_tag_review_scope_refuses_each_changed_action_dimension() {
+        for field in ["tag","commit","artifact","target"] {
+            let(mut c,s)=release_review_fixture();match field {"tag"=>c.decision_context["target_preconditions"]["resource"]["tag"]=json!("v1.2.4"),"commit"=>c.decision_context["target_preconditions"]["parameters"]["expected_merge_commit"]=json!("e".repeat(40)),"artifact"=>c.decision_context["target_preconditions"]["parameters"]["artifact_digest"]=json!(format!("sha256:{}","e".repeat(64))),_=>c.decision_context["target_preconditions"]["resource"]["repository"]=json!("other")};assert!(!scope_covers(&s,&c),"{field}");
+        }
+    }
+    #[test]
+    fn release_tag_review_scope_requires_finite_unique_limits() {
+        let(c,s)=release_review_fixture();let mut absent=s.clone();absent["constraints"]=json!([]);assert!(!scope_covers(&absent,&c));
+        for field in ["tags","commit_shas","artifact_digests"] {for value in [json!([]),json!(["*"]),json!([s["constraints"][0][field][0],s["constraints"][0][field][0]])] {let mut changed=s.clone();changed["constraints"][0][field]=value;assert!(!scope_covers(&changed,&c),"{field}");}}
+    }
+    #[test]
+    fn release_tag_review_scope_refuses_update_modes_and_unbound_artifact_refs() {
+        for field in ["operation","artifact-ref","source-reference"] {
+            let(mut c,s)=release_review_fixture();match field {"operation"=>c.decision_context["target_preconditions"]["parameters"]["operation"]=json!("UPDATE_EXISTING_TAG"),"artifact-ref"=>c.decision_context["target_preconditions"]["artifact_refs"][0]["digest"]=json!(format!("sha256:{}","e".repeat(64))),_=>c.decision_context["target_preconditions"]["parameters"]["source_configuration_reference"]=json!("caller-alias")};assert!(!scope_covers(&s,&c),"{field}");
+        }
+    }
+    #[test]
+    fn release_tag_review_scope_does_not_apply_to_other_domains_or_unknown_fields() {
+        let(c,s)=release_review_fixture();let mut changed=s.clone();changed["constraints"][0]["force"]=json!(true);assert!(!scope_covers(&changed,&c));
+        let mut other=c;other.action_type="code.merge".into();changed=s;changed["actions"]=json!(["code.merge"]);assert!(!scope_covers(&changed,&other));
+    }
     fn secret_review_fixture()->(ApprovalContext,Value){
         let mut context=context();context.action_type="secret.read".into();context.resource_id="application-secret:sha256:exact-source".into();context.environment="sandbox".into();context.initiating_principal_id="agent-original".into();
         context.decision_context["target_preconditions"]=json!({"parameters":{"purpose":"ticket-context","version_id":"sv-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","recipient_principal_id":"agent-original","data_class":"APPLICATION_DATA","delivery_mode":"ORIGINAL_WORKLOAD_ONCE"}});
@@ -1375,6 +1454,141 @@ mod tests {
             .unwrap_err(),
             Error::Request
         );
+    }
+
+    // Signed offline decision fixture only; not original MFA/approval evidence.
+    fn kube_evaluation(change: fn(&mut Value)) -> Value {
+        let now = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+        let wire: Value = serde_json::from_str(include_str!(
+            "../../../packages/sdk-go/testdata/kubernetes-normalization.json"
+        ))
+        .unwrap();
+        let mut intent = wire["response"]["proposal"].clone();
+        intent["kind"] = json!("action-intent");
+        intent["action_id"] = json!("act-1");
+        intent["tenant_id"] = json!("tenant-a");
+        intent["organization_id"] = json!("org-a");
+        intent["principal_id"] = json!("human-initiator");
+        intent["created_at"] = json!(now.to_rfc3339_opts(SecondsFormat::Millis, true));
+        intent["expires_at"] = json!(
+            (now + chrono::Duration::minutes(5)).to_rfc3339_opts(SecondsFormat::Millis, true)
+        );
+        change(&mut intent);
+        let action_digest =
+            object_digest("action-intent", &canonicalize_value(&intent).unwrap()).unwrap();
+        let decision_key = SigningKey::from_bytes(&[61u8; 32]);
+        let decision_trust = TrustedKey {
+            tenant_id: "tenant-a".into(),
+            issuer: "policy-issuer".into(),
+            kind: "policy-decision".into(),
+            key_id: "decision-key".into(),
+            algorithm: Algorithm::Ed25519,
+            public_key: decision_key.verifying_key().to_bytes().to_vec(),
+            not_before: now - chrono::Duration::minutes(5),
+            not_after: now + chrono::Duration::hours(1),
+            retired_at: None,
+            invalid_from: None,
+            entire_history_invalid: false,
+        };
+        let decision_signer =
+            LocalSigner::new(LocalSecret::Ed25519(decision_key), decision_trust, false).unwrap();
+        let decision_payload = json!({
+            "schema_version":"1.0","tenant_id":"tenant-a","kind":"policy-decision","issuer":"policy-issuer",
+            "algorithm":"Ed25519","key_id":"decision-key","issued_at":now.to_rfc3339_opts(SecondsFormat::Millis,true),
+            "decision_id":"decision-1","action_id":"act-1","action_digest":action_digest,"principal_id":"human-initiator",
+            "policy_bundle_digest":format!("sha256:{}","5".repeat(64)),"activation_generation":7,
+            "delegation_state_digest":format!("sha256:{}","6".repeat(64)),"delegation_generation":4,
+            "evidence_root":format!("sha256:{}","7".repeat(64)),"signal_refs":[],"outcome":"REQUIRE_APPROVAL",
+            "reason_codes":["APPROVAL_REQUIRED"],"matched_rules":["approval_required"],"required_obligations":[],"risk_tier":"R4",
+            "expires_at":(now+chrono::Duration::minutes(2)).to_rfc3339_opts(SecondsFormat::Millis,true),"nonce":URL_SAFE_NO_PAD.encode([62u8;32])
+        });
+        let decision_bytes = decision_signer
+            .sign(&serde_json::to_vec(&decision_payload).unwrap(), now)
+            .unwrap();
+        let decision: Value = serde_json::from_slice(&decision_bytes).unwrap();
+        let evaluation = json!({"action_id":"act-1","state":"REQUIRE_APPROVAL","expired":false,
+            "normalized_intent":intent,"decision_digest":raw_digest(&decision_bytes),"decision":decision});
+        evaluation
+    }
+    fn kube_context(value: &Value) -> Result<ApprovalContext> {
+        ApprovalContext::from_verified_evaluation(
+            "tenant-a",
+            "act-1",
+            value,
+            &[json!("release-manager")],
+            60000,
+            120000,
+            true,
+        )
+    }
+    #[test]
+    fn kubernetes_approval_uses_exact_native_domain_resource_id() {
+        let value = kube_evaluation(|_| {});
+        let context = kube_context(&value).unwrap();
+        assert_eq!(
+            context.resource_id,
+            veraxiv_action_domains::delegation_resource_id(
+                "kubernetes.deployment.image.update",
+                &value["normalized_intent"]["resource"]
+            )
+            .unwrap()
+        );
+        assert!(valid_context_digest(&context));
+        assert_eq!(
+            context.decision_context["target_preconditions"]["resource"],
+            value["normalized_intent"]["resource"]
+        );
+    }
+    #[test]
+    fn kubernetes_approval_scope_changes_for_every_target_identity_dimension() {
+        let baseline = kube_context(&kube_evaluation(|_| {})).unwrap();
+        for change in [
+            |v: &mut Value| v["resource"]["cluster_id"] = json!("other-cluster"),
+            |v: &mut Value| v["resource"]["namespace"] = json!("other-sandbox"),
+            |v: &mut Value| v["resource"]["deployment"] = json!("other-api"),
+            |v: &mut Value| v["resource"]["uid"] = json!("different-incarnation"),
+            |v: &mut Value| v["resource"]["environment"] = json!("other-environment"),
+        ] {
+            let changed = kube_context(&kube_evaluation(change)).unwrap();
+            assert_ne!(baseline.resource_id, changed.resource_id);
+            assert_ne!(
+                baseline.decision_context_digest,
+                changed.decision_context_digest
+            );
+        }
+    }
+    #[test]
+    fn kubernetes_reviewer_scope_does_not_cover_a_recreated_deployment() {
+        let original = kube_context(&kube_evaluation(|_| {})).unwrap();
+        let next = kube_context(&kube_evaluation(|v| {
+            v["resource"]["uid"] = json!("different-incarnation")
+        }))
+        .unwrap();
+        let scope = json!({"actions":[original.action_type],"resources":[original.resource_id],"tasks":original.task_ids,"environments":[original.environment],"constraints":[]});
+        assert!(scope_covers(&scope, &original));
+        assert!(!scope_covers(&scope, &next));
+    }
+    #[test]
+    fn kubernetes_approval_rejects_caller_supplied_resource_alias() {
+        let value = kube_evaluation(|v| v["resource"]["id"] = json!("target-alias"));
+        assert!(matches!(kube_context(&value), Err(Error::Request)));
+    }
+    #[test]
+    fn kubernetes_approval_rejects_missing_deployment_uid() {
+        let value = kube_evaluation(|v| {
+            v["resource"].as_object_mut().unwrap().remove("uid");
+        });
+        assert!(matches!(kube_context(&value), Err(Error::Request)));
+    }
+    #[test]
+    fn kubernetes_registered_approval_request_reaches_original_mfa_boundary() {
+        let context = kube_context(&kube_evaluation(|_| {})).unwrap();
+        assert!(context.step_up_required);
+        assert!(validate_request(&json!({"schema_version":"1.0","idempotency_key":"original-kube-approval","disposition":"APPROVED"}),&context).is_ok());
+        assert!(validate_request(&json!({"schema_version":"1.0","idempotency_key":"original-kube-approval","disposition":"APPROVED","mfa_satisfied":true}),&context).is_err());
+        let mut unsupported = context;
+        unsupported.action_type = "kubernetes.unregistered.write".into();
+        assert!(validate_request(&json!({"schema_version":"1.0","idempotency_key":"original-kube-approval","disposition":"APPROVED"}),&unsupported).is_err());
     }
 
     #[test]
@@ -1604,8 +1818,12 @@ mod tests {
             with_step_up: bool,
         ) -> String {
             let now = Utc::now().timestamp() as u64;
+            // Controlled signed test input only; never reads a real human token.
+            let session = std::env::var("VERAXIV_S58_TEST_HUMAN_SESSION")
+                .unwrap_or_else(|_| "session-a".into());
+            assert!(["session-a", "-human-session", "_human-session"].contains(&session.as_str()));
             let mut claims = json!({"iss":"https://human-issuer.invalid","sub":"sub-a","aud":audience,"azp":"veraxiv-console-client",
-                "sid":"session-a","jti":format!("jti-{}",URL_SAFE_NO_PAD.encode([53u8;12])),"iat":now,"exp":now+300});
+                "sid":session,"jti":format!("jti-{}",URL_SAFE_NO_PAD.encode([53u8;12])),"iat":now,"exp":now+300});
             if with_step_up {
                 claims["acr"] = json!("urn:veraxiv:mfa");
                 claims["amr"] = json!(["otp"]);
@@ -1623,7 +1841,7 @@ mod tests {
             let policy_decision_digest = raw_digest(&policy);
             let action_digest = format!("sha256:{}", "a".repeat(64));
             let facts = json!({"tenant_id":"tenant-a","action_id":"act-1","action_digest":action_digest,
-                "action_type":"local.conformance","resource_id":"api-prod","environment":"production","task_ids":["task-a"],
+                "action_type":"deploy.promote","resource_id":"api-prod","environment":"production","task_ids":["task-a"],
                 "initiating_principal_id":"initiator-a",
                 "policy_bundle_digest":bundle_digest,"activation_generation":generation,
                 "required_approval_roles":["release-manager"],"delegation_state_digest":format!("sha256:{}","e".repeat(64)),
@@ -1639,7 +1857,7 @@ mod tests {
                 policy_decision_envelope: policy,
                 policy_bundle_digest: bundle_digest,
                 activation_generation: generation,
-                action_type: "local.conformance".into(),
+                action_type: "deploy.promote".into(),
                 resource_id: "api-prod".into(),
                 environment: "production".into(),
                 task_ids: vec!["task-a".into()],

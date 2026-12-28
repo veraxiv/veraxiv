@@ -133,13 +133,31 @@ impl WitnessSigner {
         if public != key.public_key {
             return Err(Error::Key);
         }
-        Ok(Self { secret:Some(secret), backend:None, key })
+        Ok(Self {
+            secret: Some(secret),
+            backend: None,
+            key,
+        })
     }
-    pub fn from_backend(backend: Box<dyn crate::signing::P256SigningBackend>, key: TrustedKey, p256_enabled: bool) -> Result<Self> {
-        crate::console_access_witness::validate_keys_for_kind(std::slice::from_ref(&key), &key.tenant_id, KIND)?;
-        crate::signing::validate_witness_key(&key,p256_enabled)?;
-        if key.algorithm!=Algorithm::P256 {return Err(Error::Algorithm);}
-        Ok(Self{secret:None,backend:Some(backend),key})
+    pub fn from_backend(
+        backend: Box<dyn crate::signing::P256SigningBackend>,
+        key: TrustedKey,
+        p256_enabled: bool,
+    ) -> Result<Self> {
+        crate::console_access_witness::validate_keys_for_kind(
+            std::slice::from_ref(&key),
+            &key.tenant_id,
+            KIND,
+        )?;
+        crate::signing::validate_witness_key(&key, p256_enabled)?;
+        if key.algorithm != Algorithm::P256 {
+            return Err(Error::Algorithm);
+        }
+        Ok(Self {
+            secret: None,
+            backend: Some(backend),
+            key,
+        })
     }
     pub fn trusted_key(&self) -> &TrustedKey {
         &self.key
@@ -156,17 +174,19 @@ impl WitnessSigner {
         self.key.issuance(now)?;
         let bytes = message(payload)?;
         use ed25519_dalek::Signer;
-        let signature = match (&self.secret,&self.backend) {
-            (Some(LocalSecret::Ed25519(secret)),None) => secret.sign(&bytes).to_bytes().to_vec(),
-            (Some(LocalSecret::P256(secret)),None) => {
+        let signature = match (&self.secret, &self.backend) {
+            (Some(LocalSecret::Ed25519(secret)), None) => secret.sign(&bytes).to_bytes().to_vec(),
+            (Some(LocalSecret::P256(secret)), None) => {
                 let signature: p256::ecdsa::Signature = secret.sign(&bytes);
                 signature
                     .normalize_s()
                     .unwrap_or(signature)
                     .to_bytes()
                     .to_vec()
-            },
-            (None,Some(backend)) => crate::signing::sign_p256_message(backend.as_ref(),&self.key,&bytes,now,true)?,
+            }
+            (None, Some(backend)) => {
+                crate::signing::sign_p256_message(backend.as_ref(), &self.key, &bytes, now, true)?
+            }
             _ => return Err(Error::Key),
         };
         crate::canonicalize_value(

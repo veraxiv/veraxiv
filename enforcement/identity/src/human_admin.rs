@@ -26,6 +26,37 @@ impl VerifiedHuman {
     /// does not expose a constructor, role, permission or general Operator.
     pub fn original_identity(&self) -> (&str, &str) { (&self.issuer, &self.subject) }
 }
+/// Validates a complete staged issuer history. Removal retires a key ID for
+/// this history; a later version cannot revive it or replace its key bytes.
+/// The caller must establish trusted storage, ordering and current freshness.
+#[allow(dead_code)]
+pub fn validate_gc11_issuer_history(histories:&[Vec<u8>],issuer:&str,audience:&str)->Result<()> {
+    use std::collections::{BTreeMap,BTreeSet};
+    if histories.is_empty() || histories.len()>1024 || histories.iter().try_fold(0usize,|n,b|n.checked_add(b.len())).filter(|n|*n<=16_777_216).is_none(){return Err(Error::Trust);}
+    let mut known=BTreeMap::<String,String>::new();let mut key_owners=BTreeMap::<String,String>::new();let mut active=BTreeSet::<String>::new();let mut retired=BTreeSet::<String>::new();
+    for (i,raw) in histories.iter().enumerate() {
+        let value=veraxiv_crypto::parse(raw).map_err(|_|Error::Trust)?;let fields=value.as_object().ok_or(Error::Trust)?;
+        if fields.len()!=4 || value["issuer"]!=issuer || value["audience"]!=audience || value["fresh_until"].as_u64().is_none(){return Err(Error::Trust);}
+        let jwks_obj=value["jwks"].as_object().ok_or(Error::Trust)?;
+        let entries=value["jwks"]["keys"].as_array().ok_or(Error::Trust)?;
+        if jwks_obj.len()!=1 {return Err(Error::Trust);}
+        let mut next=BTreeSet::new();
+        // An explicitly empty set is a valid fail-closed revocation state;
+        // the live signature verifier still refuses it as unusable trust.
+        if !entries.is_empty() {
+            let jwks=veraxiv_crypto::canonicalize_value(&value["jwks"]).map_err(|_|Error::Trust)?;
+            let keys=KeySet::from_jwks(&jwks).map_err(|_|Error::Trust)?;
+            for entry in entries {
+                let kid=entry["kid"].as_str().ok_or(Error::Trust)?;let digest=keys.key_digest(kid).ok_or(Error::Trust)?;
+                if retired.contains(kid) || known.get(kid).is_some_and(|prior|prior!=digest) || key_owners.get(digest).is_some_and(|owner|owner!=kid){return Err(Error::Trust);}
+                known.insert(kid.to_owned(),digest.to_owned());key_owners.insert(digest.to_owned(),kid.to_owned());next.insert(kid.to_owned());
+            }
+        }
+        if i>0 {retired.extend(active.difference(&next).cloned());}active=next;
+    }
+    Ok(())
+}
+
 impl Configuration {
     pub fn validate(&self) -> Result<()> {
         self.profile.policy()?;
@@ -69,6 +100,12 @@ impl Configuration {
         veraxiv_crypto::organization_lifecycle::request(body).map_err(|_|Error::Claims)?;
         self.verify_operation(token,"retire-organization",body,trust_bytes,now)
     }
+    /// Only the separate native grant service consumes this closed proof. It
+    /// cannot authorize registry enrollment, root installation or an OS peer.
+    pub fn verify_community_grant(&self,token:&str,operation:veraxiv_crypto::community_grant::Operation,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::community_grant::request(body,operation).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,operation.name(),body,trust_bytes,now)
+    }
     pub fn verify_access(
         &self,
         token: &str,
@@ -98,6 +135,38 @@ impl Configuration {
         veraxiv_crypto::runtime_configuration::parse_request(&raw, profile)
             .map_err(|_| Error::Claims)?;
         self.verify_operation(token, "configure-runtime", body, trust_bytes, now)
+    }
+    /// A separate closed proof for connection configuration. It cannot become
+    /// a registry Operator, policy publisher or execution authorization.
+    pub fn verify_mcp_discovery(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_contracts::validate("generic-mcp-discovery-request",body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"discover-mcp",body,trust_bytes,now)
+    }
+    /// A purpose-specific request-bound proof; it grants no operation execution authority.
+    pub fn verify_mcp_manifest_enrollment(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_contracts::validate("mcp-remote-manifest-enroll-request",body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"enroll-mcp-manifest",body,trust_bytes,now)
+    }
+    /// A distinct request-bound proof for staged operator identity enrollment.
+    pub fn verify_mcp_operator_identity_enrollment(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_contracts::validate("mcp-operator-identity-enroll-request",body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"enroll-mcp-operator-identity",body,trust_bytes,now)
+    }
+    pub fn verify_budget_configuration(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_contracts::validate("generic-budget-configuration-request",body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"configure-budget",body,trust_bytes,now)
+    }
+    pub fn verify_operation_configuration(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::operation_configuration::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"configure-operation",body,trust_bytes,now)
+    }
+    pub fn verify_credential_configuration(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::credential_configuration::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"configure-credential",body,trust_bytes,now)
+    }
+    pub fn verify_connection_configuration(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::connection_configuration::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"configure-connection",body,trust_bytes,now)
     }
     /// Body-bound identity facts only. Current identity_admin authority, human
     /// target, signed mapping head and replay/CAS must be checked by the native
@@ -144,6 +213,30 @@ impl Configuration {
         }
         self.verify_operation(token, operation, body, trust_bytes, now)
     }
+    pub fn verify_billing_account(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_account::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"configure-billing-account",body,trust_bytes,now)
+    }
+    pub fn verify_billing_portal(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_portal::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"authorize-billing-portal",body,trust_bytes,now)
+    }
+    pub fn verify_billing_checkout(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_checkout::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"authorize-billing-checkout",body,trust_bytes,now)
+    }
+    pub fn verify_billing_checkout_resolution(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_checkout_resolution::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"resolve-billing-checkout",body,trust_bytes,now)
+    }
+    pub fn verify_billing_checkout_binding(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_checkout_binding::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"bind-billing-checkout",body,trust_bytes,now)
+    }
+    pub fn verify_billing_checkout_read(&self,token:&str,body:&Value,trust_bytes:&[u8],now:u64)->Result<VerifiedHuman>{
+        veraxiv_crypto::billing_checkout_read::request(body).map_err(|_|Error::Claims)?;
+        self.verify_operation(token,"inspect-billing-checkout",body,trust_bytes,now)
+    }
     fn verify_operation(
         &self,
         token: &str,
@@ -168,7 +261,7 @@ impl Configuration {
             &veraxiv_crypto::canonicalize_value(&trust["jwks"]).map_err(|_| Error::Trust)?,
         )?;
         let profile = self.profile.policy()?;
-        let verified = keys.verify(token, &profile, now, self.profile.clock_tolerance)?;
+        let verified = keys.verify_human_session(token, &profile, now, self.profile.clock_tolerance)?;
         let claims = verified.claims();
         let subject = claims["sub"]
             .as_str()

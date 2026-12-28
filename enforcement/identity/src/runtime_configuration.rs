@@ -1,6 +1,9 @@
 //! Signed desired configuration under current opaque human authority.
 //! This transaction does not apply worker configuration or invoke providers.
-use crate::{Error, Result, human_admin::VerifiedHuman, store::trusted_now};
+use crate::{Error, Result, continuity_transaction as journal, human_admin::VerifiedHuman,
+    store::{trusted_now, operation_seconds, fence_operation}};
+use std::sync::Arc;
+use veraxiv_continuity_client::ManagedOperation;
 use chrono::{DateTime, SecondsFormat, Utc};
 use hmac::{Hmac, Mac};
 use postgres::Client;
@@ -151,6 +154,22 @@ fn uuid() -> Result<String> {
         &raw[20..]
     ))
 }
+fn configuration_now(clock: &Option<Arc<ManagedOperation>>) -> Result<u64> {
+    if clock.is_some() { operation_seconds(clock) } else { trusted_now() }
+}
+
+fn commit_configuration(
+    mut tx: postgres::Transaction<'_>, capture: Option<journal::Capture>,
+    clock: &Option<Arc<ManagedOperation>>, valid_until: u64, result: Value, fresh: bool,
+) -> Result<Value> {
+    if configuration_now(clock)? >= valid_until { return Err(Error::Time); }
+    let prepared = capture.map(|capture| capture.prepare_with_required_changes(&mut tx, fresh)).transpose()?;
+    if configuration_now(clock)? >= valid_until { return Err(Error::Time); }
+    tx.commit().map_err(|_| Error::Storage)?;
+    journal::acknowledge(prepared)?;
+    Ok(result)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn change(
     client: &mut Client,
@@ -163,12 +182,14 @@ pub(crate) fn change(
     history: &[TrustedKey],
     p256: bool,
     role_history: Option<(&[TrustedKey], bool)>,
+    clock: Option<Arc<ManagedOperation>>,
+    journal: Option<&journal::Journal>,
 ) -> Result<Value> {
     let raw = veraxiv_crypto::canonicalize_value(body).map_err(|_| Error::Json)?;
     let request = veraxiv_crypto::runtime_configuration::parse_request(&raw, &profile)
         .map_err(|_| Error::Claims)?;
     if proof.operation != "configure-runtime"
-        || trusted_now()? >= proof.valid_until
+        || configuration_now(&clock)? >= proof.valid_until
         || proof.request_digest != veraxiv_crypto::raw_digest(&raw)
         || !tenants.contains(&request.tenant_id)
         || signer.trusted_key().tenant_id != request.tenant_id
@@ -187,12 +208,22 @@ pub(crate) fn change(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
+    fence_operation(&clock, proof.valid_until)?;
+    let owner = match (journal, &clock) {
+        (Some(journal), Some(clock)) => {
+            journal.require_runtime_configuration(&request.tenant_id)?;
+            Some(journal.acquire(client, Arc::clone(clock))?)
+        }
+        (None, None) => None,
+        _ => return Err(Error::Configuration),
+    };
     let mut tx = client.transaction().map_err(|_| Error::Storage)?;
     tx.query_one(
         "SELECT set_config('veraxiv.tenant_id',$1,true)",
         &[&request.tenant_id],
     )
     .map_err(|_| Error::Storage)?;
+    let capture = journal::capture(owner, &mut tx)?;
     let tenant = tx
         .query_opt(
             "SELECT status FROM vrx_identity.lock_tenant($1)",
@@ -225,7 +256,7 @@ pub(crate) fn change(
                 &actor_id,
                 keys,
                 enabled,
-                instant(trusted_now()?)?,
+                instant(configuration_now(&clock)?)?,
             )
             .map_err(|_| Error::Trust)?
             != Some(veraxiv_crypto::console_access::RequestedRole::PolicyOperator)
@@ -239,6 +270,7 @@ pub(crate) fn change(
             .valid_until
             .min(u64::try_from(deadline).map_err(|_| Error::Time)?);
     }
+    fence_operation(&clock, proof.valid_until)?;
     let prior: Option<String> = tx
         .query_one(
             "SELECT vrx_control.runtime_configuration_prior_result($1,$2,$3,$4,$5)::text",
@@ -274,11 +306,7 @@ pub(crate) fn change(
         {
             return Err(Error::Trust);
         }
-        if trusted_now()? >= proof.valid_until {
-            return Err(Error::Time);
-        }
-        tx.commit().map_err(|_| Error::Storage)?;
-        return Ok(result);
+        return commit_configuration(tx, capture, &clock, proof.valid_until, result, false);
     }
     let snapshot: String = tx
         .query_one(
@@ -324,7 +352,7 @@ pub(crate) fn change(
     if !valid {
         return Err(Error::Forbidden);
     }
-    let now = trusted_now()?;
+    let now = configuration_now(&clock)?;
     if now >= proof.valid_until {
         return Err(Error::Time);
     }
@@ -375,10 +403,6 @@ pub(crate) fn change(
         )
         .map_err(|_| Error::Conflict)?
         .get(0);
-    if trusted_now()? >= proof.valid_until {
-        return Err(Error::Time);
-    }
     let result = veraxiv_crypto::parse(result.as_bytes()).map_err(|_| Error::Storage)?;
-    tx.commit().map_err(|_| Error::Storage)?;
-    Ok(result)
+    commit_configuration(tx, capture, &clock, proof.valid_until, result, true)
 }

@@ -1,6 +1,11 @@
 //! Native console-role mutation. This module accepts only opaque MFA facts;
 //! principal and current authority come from locked directory rows.
-use crate::{Error, Result, human_admin::VerifiedHuman, store::trusted_now};
+use crate::{
+    Error, Result, continuity_transaction as journal, human_admin::VerifiedHuman,
+    store::{fence_operation, operation_seconds},
+};
+use std::sync::Arc;
+use veraxiv_continuity_client::ManagedOperation;
 use chrono::{DateTime, SecondsFormat, Utc};
 use hmac::{Hmac, Mac};
 use postgres::Client;
@@ -58,6 +63,28 @@ fn uuid() -> Result<String> {
         &raw[20..]
     ))
 }
+fn commit_verified_change(
+    mut tx: postgres::Transaction<'_>,
+    capture: Option<journal::Capture>,
+    clock: &Option<Arc<ManagedOperation>>,
+    valid_until: u64,
+    result: Value,
+    fresh_change: bool,
+) -> Result<Value> {
+    if operation_seconds(clock)? >= valid_until {
+        return Err(Error::Time);
+    }
+    let prepared = capture
+        .map(|capture| capture.prepare_with_required_changes(&mut tx, fresh_change))
+        .transpose()?;
+    if operation_seconds(clock)? >= valid_until {
+        return Err(Error::Time);
+    }
+    tx.commit().map_err(|_| Error::Storage)?;
+    journal::acknowledge(prepared)?;
+    Ok(result)
+}
+
 pub(crate) fn change(
     client: &mut Client,
     replay_key: &[u8; 32],
@@ -68,8 +95,10 @@ pub(crate) fn change(
     history: &[veraxiv_crypto::TrustedKey],
     p256_enabled: bool,
     root_history: Option<&(Vec<veraxiv_crypto::TrustedKey>, bool)>,
+    clock: Option<Arc<ManagedOperation>>,
+    journal: Option<&journal::Journal>,
 ) -> Result<Value> {
-    let now = trusted_now()?;
+    let now = operation_seconds(&clock)?;
     let operation = Operation::parse(&proof.operation).map_err(|_| Error::Forbidden)?;
     let raw = veraxiv_crypto::canonicalize_value(body).map_err(|_| Error::Json)?;
     let request = parse_request(&raw, operation, instant(now)?).map_err(|_| Error::Claims)?;
@@ -92,12 +121,22 @@ pub(crate) fn change(
         .iter()
         .map(|value| format!("{value:02x}"))
         .collect();
+    fence_operation(&clock, proof.valid_until)?;
+    let owner = match (journal, &clock) {
+        (Some(journal), Some(clock)) => {
+            journal.require_console_access(&request.tenant_id)?;
+            Some(journal.acquire(client, Arc::clone(clock))?)
+        }
+        (None, None) => None,
+        _ => return Err(Error::Configuration),
+    };
     let mut tx = client.transaction().map_err(|_| Error::Storage)?;
     tx.query_one(
         "SELECT set_config('veraxiv.tenant_id',$1,true)",
         &[&request.tenant_id],
     )
     .map_err(|_| Error::Storage)?;
+    let mut capture = journal::capture(owner, &mut tx)?;
     let tenant = tx
         .query_opt(
             "SELECT status FROM vrx_identity.lock_tenant($1)",
@@ -185,11 +224,7 @@ pub(crate) fn change(
                 return Err(Error::Trust);
             }
         }
-        if trusted_now()? >= proof.valid_until {
-            return Err(Error::Time);
-        }
-        tx.commit().map_err(|_| Error::Storage)?;
-        return Ok(result);
+        return commit_verified_change(tx, capture, &clock, proof.valid_until, result, false);
     }
     if snapshot.current_grant != request.expected_grant
         || snapshot.ordinal != request.expected_ordinal
@@ -223,7 +258,7 @@ pub(crate) fn change(
     } else if snapshot.current_grant != "NONE" && snapshot.current_grant != "LEGACY" {
         return Err(Error::Trust);
     }
-    let now = trusted_now()?;
+    let now = operation_seconds(&clock)?;
     if now >= proof.valid_until {
         return Err(Error::Time);
     }
@@ -329,6 +364,11 @@ pub(crate) fn change(
     let serialized = veraxiv_crypto::canonicalize_value(&serde_json::json!(witnesses))
         .map_err(|_| Error::Json)?;
     let serialized = std::str::from_utf8(&serialized).map_err(|_| Error::Json)?;
+    if operation == Operation::Revoke && snapshot.current_grant == "LEGACY" {
+        if let Some(capture) = capture.as_mut() {
+            capture.reserve_directory()?;
+        }
+    }
     let result: String = tx
         .query_one(
             "SELECT vrx_control.commit_console_access($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)::text",
@@ -347,10 +387,6 @@ pub(crate) fn change(
         )
         .map_err(|_| Error::Conflict)?
         .get(0);
-    if trusted_now()? >= proof.valid_until {
-        return Err(Error::Time);
-    }
     let result = veraxiv_crypto::parse(result.as_bytes()).map_err(|_| Error::Storage)?;
-    tx.commit().map_err(|_| Error::Storage)?;
-    Ok(result)
+    commit_verified_change(tx, capture, &clock, proof.valid_until, result, true)
 }

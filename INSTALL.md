@@ -25,7 +25,7 @@ openssl version
 ## 2. Get the source and choose a private state directory
 
 ```sh
-git clone https://github.com/franciscohumarang/veraxiv.git
+git clone https://github.com/veraxiv/veraxiv.git
 cd veraxiv
 mkdir -p "$HOME/.local/share"
 chmod 700 "$HOME/.local/share"

@@ -1,4 +1,12 @@
-
+import type {BrowserClientRoutes} from './browser-client-routes.js';
+import {decodeWire} from '@veraxiv/sdk';
+import {genericPublicationIdentity} from './generic-connections-native.js';
+import type {AgentConfigurationService} from "./agent-configuration.js";
+import type {BillingCheckoutResolutionAdministration} from './billing-checkout-resolution-administration.js';
+import type {BillingCheckoutInspection} from './billing-checkout-inspection.js';
+import type {BillingCheckoutBindingAdministration} from "./billing-checkout-binding-administration.js";
+import type {BillingCheckoutAdministration} from './billing-checkout-administration.js';
+import type {BillingCheckoutDispatcher} from './billing-checkout-dispatch.js';
 import type {FleetRolloutInventory} from './fleet-rollout-inventory.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {TextDecoder} from "node:util";
@@ -24,6 +32,19 @@ import {inventoryPosition,inventoryPage} from "./inventory-position.js";
 import type {MembershipInvitationAdministration} from "./membership-invitation-administration.js";
 import type {ConsoleOwnershipAdministration} from "./console-ownership-administration.js";
 export {rejectDuplicateJsonKeys} from "./strict-json.js";
+
+import type {BillingPortalDispatcher} from './billing-portal-dispatch.js';
+import type {BillingAccountAdministration} from "./billing-account-administration.js";
+import {previewAgentOpenApiImport,previewOpenApiImport} from "./operation-import-preview.js";
+import {prepareAgentOpenApiImport,prepareOpenApiImport} from "./operation-import-preview.js";
+import type {PostgresOperationImportDraftStore} from "./operation-import-drafts.js";
+import {prepareOperationPackActivation} from "./operation-import-activation.js";
+import {SAAS_PLANNING_CATALOG} from "./saas-planning-catalog.js";
+import type {GenericAgentConfigurationService} from "./generic-agent-configuration.js";
+import {genericProblem} from './generic-api-problem.js';
+import type {GenericRuntimeService} from './generic-runtime-native.js';
+import type {TaskCapabilityRoutes} from './task-capability-routes.js';
+import type {IsolatedTaskRoutes} from './isolated-task-routes.js';
 
 export interface ControlAuthenticator {
   /** Verify session/token using configured issuer/audience and load tenant roles from server state. */
@@ -70,10 +91,14 @@ async function body(request: IncomingMessage,maximum=MAX_BODY): Promise<Record<s
 
 function statusFor(error: unknown) {
   const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
+  if(message==='MCP_ADMIN_UNAVAILABLE'||message==='MCP_ADMIN_OUTCOME_UNKNOWN'||message==='CONNECTIONS_OUTCOME_UNKNOWN')return 503;
+  if(message==="CONFIGURATION_CREDENTIAL_REJECTED")return 401;
+  if(message==="CONFIGURATION_IDEMPOTENCY_CONFLICT")return 409;
+  if(message.startsWith("CONFIGURATION_")||message==="DELEGATION_SCOPE_VIOLATION")return message.endsWith("UNAVAILABLE")?503:400;
   if(message==="INVALID_INVENTORY_CURSOR")return 400;
   if(message==="INVENTORY_UNAVAILABLE")return 503;
   if(message==='CHANNEL_REVIEWER_UNAVAILABLE'||message==='CHANNEL_REVIEWER_UNVERIFIED')return 503;
-  if(message === "EVIDENCE_HISTORY_UNAVAILABLE")return 503;
+  if(message === "EVIDENCE_HISTORY_UNAVAILABLE" || message === "EVIDENCE_UNAVAILABLE")return 503;
   if(message === "INVALID_EVIDENCE_CURSOR")return 400;
   if(message === "INVALID_ACTION_HISTORY_CURSOR")return 400;
   if(message === "ACTION_HISTORY_UNAVAILABLE")return 503;
@@ -89,13 +114,28 @@ function statusFor(error: unknown) {
   if(["CONSOLE_OWNERSHIP_UNAVAILABLE","CONSOLE_OWNERSHIP_UNVERIFIED"].includes(message))return 503;
   if(message==="CONSOLE_OWNERSHIP_TARGET_UNAVAILABLE")return 409;
   if(message==='INITIAL_CHOICE_PROVIDER_UNAVAILABLE'||message==='INITIAL_CONTRACT_REDACTION_CONTEXT_UNAVAILABLE'||message==='FLEET_ROLLOUT_UNVERIFIED'||message==='ORGANIZATION_RETIREMENT_UNAVAILABLE'||message==='ORGANIZATION_RETIREMENT_UNVERIFIED')return 503;
+  if(["BILLING_ACCOUNT_UNAVAILABLE","BILLING_ACCOUNT_UNVERIFIED","BILLING_ACCOUNT_PROFILES_UNAVAILABLE","BILLING_AUTHORITY_UNAVAILABLE"].includes(message))return 503;
+  if(["BILLING_ACCOUNT_PROFILE_CHANGED","BILLING_ACCOUNT_BINDING_ALREADY_EXISTS"].includes(message))return 409;
+  if(message==="BILLING_ACCOUNT_INVALID")return 400;
+  if(["BILLING_PROVIDER_UNAVAILABLE","BILLING_ACCOUNT_MISMATCH","BILLING_PORTAL_NOT_CONFIGURED","BILLING_PORTAL_UNAVAILABLE","BILLING_PORTAL_UNVERIFIED","BILLING_PORTAL_OUTCOME_UNAVAILABLE","BILLING_PORTAL_SECRET_UNAVAILABLE","BILLING_PORTAL_DISPATCH_UNCONFIRMED"].includes(message))return 503;
+  if(message==="BILLING_PORTAL_CONTEXT_CHANGED")return 409;
+  if(['BILLING_CHECKOUT_CONTEXT_CHANGED','BILLING_CHECKOUT_ACCOUNT_EXISTS'].includes(message))return 409;
+  if(['BILLING_CHECKOUT_INSPECTION_UNAVAILABLE','BILLING_CHECKOUT_INSPECTION_UNCONFIRMED','BILLING_COLLECTOR_UNAVAILABLE','BILLING_CHECKOUT_NOT_CONFIGURED','BILLING_CHECKOUT_UNAVAILABLE','BILLING_CHECKOUT_UNVERIFIED','BILLING_CHECKOUT_OUTCOME_UNAVAILABLE','BILLING_CHECKOUT_PROFILES_UNAVAILABLE','BILLING_CHECKOUT_SECRET_UNAVAILABLE','BILLING_CHECKOUT_DISPATCH_UNCONFIRMED'].includes(message))return 503;
+  if(['BILLING_CHECKOUT_RESOLUTION_INVALID','BILLING_CHECKOUT_READ_INVALID','BILLING_CHECKOUT_INSPECTION_INVALID','BILLING_CHECKOUT_BINDING_INVALID','BILLING_CHECKOUT_INVALID','BILLING_CHECKOUT_OUTCOME_INVALID','BILLING_CHECKOUT_PROFILE_INVALID','BILLING_CHECKOUT_CONTEXT_INVALID'].includes(message))return 400;
+  if(message==="BILLING_PORTAL_INVALID")return 400;
   if(message==="REVIEW_CONTEXT_UNAVAILABLE")return 503;
   if(["WORKSPACE_DIRECTORY_UNAVAILABLE","WORKSPACE_DIRECTORY_CAPACITY","REGISTRY_STEP_UP_UNAVAILABLE","APPROVAL_STEP_UP_UNAVAILABLE"].includes(message))return 503;
   if (["LIFECYCLE_ANALYTICS_UNAVAILABLE","FLEET_OVERVIEW_UNAVAILABLE","INCIDENT_TIMELINE_UNAVAILABLE","INCIDENT_EXPORT_UNAVAILABLE","IDENTITY_HISTORY_UNAVAILABLE","IDENTITY_HISTORY_INVALID","INTEGRATION_USAGE_UNAVAILABLE","ENROLLMENT_DRAFT_UNAVAILABLE","REGISTRY_DRAFT_UNAVAILABLE"].includes(message)) return 503;
   if (message === "FLEET_OFFER_CONTEXT_CHANGED") return 409;
   if (message === "FORBIDDEN" || message === "PRIVACY_ADMIN_REQUIRED" || message === "CSRF_ORIGIN_INVALID") return 403;
+  if (message === "IMPORT_TARGET_SCOPE_VIOLATION") return 403;
   if (message === "NOT_FOUND" || message === "POLICY_NOT_ACTIVE") return 404;
+  if (message === "IMPORT_IDEMPOTENCY_CONFLICT") return 409;
+  if (message === "OPERATION_IMPORT_DRAFT_UNAVAILABLE" || message === "OPERATION_IMPORT_DRAFT_CORRUPT"
+    || message.startsWith("OPERATION_IMPORT_DRAFT_STORAGE_")) return 503;
   if (message === "BODY_TOO_LARGE") return 413;
+  if (message === "IMPORT_DRAFT_TOO_LARGE" || message === "IMPORT_DRAFT_CAPACITY") return 413;
+  if (message.startsWith("IMPORT_")) return 400;
   if (message === "INVALID_BODY" || message.startsWith("INVALID_") || message.includes("_REQUIRED")) return 400;
   if (message.includes("CONFLICT") || message.includes("IMMUTABLE") || message === "ACTION_ALREADY_IMPORTED" || message === "INVALID_TRANSITION" || message === "PIN_MISMATCH") return 409;
   if (message === "SIGNER_UNAVAILABLE" || message === "DISTRIBUTION_CORRUPT" || message === "DECISION_NOT_CONFIGURED" || message === "DECISION_UNAVAILABLE" || message === "DECISION_EVALUATION_UNAVAILABLE" || message === "EVALUATION_TRUST_UNAVAILABLE") return 503;
@@ -103,7 +143,14 @@ function statusFor(error: unknown) {
 }
 
 /** Build the control HTTP boundary. Authentication is mandatory and exclusively host-provided. */
-export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAuthenticator, operations?: OperationalConsoleService, models?: DecisionInventoryService, scim?:ScimProvisioningService,proposals?:ActionProposalService,fleetPolicy?:FleetPolicyDistributionService,privacy?:PrivacySettingsService,approvalWebhooks?:ApprovalChannelWebhookService,telemetry?:ControlTelemetrySink,consoleAccess?:ConsoleAccessAdministration,runtimeConfiguration?:RuntimeConfigurationAdministration,advisory?:AdvisorySummaryService,evidenceReview?:AdvisoryEvidenceService,invitations?:MembershipInvitationAdministration,ownership?:ConsoleOwnershipAdministration,fleetInstallations?:FleetInstallationInventory,fleetInstallationSubmission?:FleetInstallationSubmission,organizationRetirement?:OrganizationRetirementAdministration,fleetRollout?:FleetRolloutInventory,channelReviewers?:ChannelReviewerAdministration):Server {
+/** Never persist a request's own authentication proof in agent-authored v2
+ * policy/spec/action data, even when it is hidden in a schema-valid string. */
+async function v2Body(request:IncomingMessage,limit?:number){
+ const value=await body(request,limit);const authorization=request.headers.authorization;
+ if(typeof authorization==='string'&&authorization.startsWith('Bearer ')&&JSON.stringify(value).includes(authorization.slice(7)))throw Error('INVALID_INPUT');
+ return value;
+}
+export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAuthenticator, operations?: OperationalConsoleService, models?: DecisionInventoryService, scim?:ScimProvisioningService,proposals?:ActionProposalService,fleetPolicy?:FleetPolicyDistributionService,privacy?:PrivacySettingsService,approvalWebhooks?:ApprovalChannelWebhookService,telemetry?:ControlTelemetrySink,consoleAccess?:ConsoleAccessAdministration,runtimeConfiguration?:RuntimeConfigurationAdministration,advisory?:AdvisorySummaryService,evidenceReview?:AdvisoryEvidenceService,invitations?:MembershipInvitationAdministration,ownership?:ConsoleOwnershipAdministration,fleetInstallations?:FleetInstallationInventory,fleetInstallationSubmission?:FleetInstallationSubmission,organizationRetirement?:OrganizationRetirementAdministration,fleetRollout?:FleetRolloutInventory,billingAccounts?:BillingAccountAdministration,billingPortal?:BillingPortalDispatcher,billingCheckouts?:BillingCheckoutAdministration,billingCheckout?:BillingCheckoutDispatcher,billingCheckoutBinding?:BillingCheckoutBindingAdministration,billingCheckoutInspection?:BillingCheckoutInspection,billingCheckoutResolution?:BillingCheckoutResolutionAdministration,channelReviewers?:ChannelReviewerAdministration,agentConfiguration?:AgentConfigurationService,operationImportDrafts?:PostgresOperationImportDraftStore,genericAgentConfiguration?:GenericAgentConfigurationService,genericRuntime?:GenericRuntimeService,browserClients:BrowserClientRoutes|undefined=undefined,taskCapabilities:TaskCapabilityRoutes|undefined=undefined,isolatedTasks:IsolatedTaskRoutes|undefined=undefined):Server {
   if (!auth || typeof auth.authenticate !== "function") throw new Error("AUTHENTICATOR_REQUIRED");
   return createServer(async (request, response) => {
     let telemetryTenantId: string | undefined;
@@ -112,8 +159,137 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
     try {
       if (approvalWebhooks && await approvalWebhooks.handle(request, response)) return;
       if (scim && await scim.handle(request, response)) return;
+      if (isolatedTasks && await isolatedTasks.handle(request,response)) return;
+      if (taskCapabilities && await taskCapabilities.handle(request,response)) return;
       if (auth.handlePublic && await auth.handlePublic(request, response)) return;
+      if(browserClients&&await browserClients.handle(request,response))return;
       const pathname = new URL(request.url ?? "/", "http://control.invalid").pathname;
+      if(pathname==='/v2/actions'||pathname.startsWith('/v2/actions/')){
+        const refuse=(code:string)=>{const p=genericProblem(code,request.method??'GET');return json(response,p.status,p.value);};
+        if(!genericRuntime)return refuse('GENERIC_RUNTIME_UNAVAILABLE');
+        const url=new URL(request.url??'/', 'http://control.invalid');if(url.search)return refuse('UNEXPECTED_SELECTOR');
+        const match=/^\/v2\/actions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(evaluate|execute|receipt|approval-requests))?$/.exec(pathname);
+        if(request.method==='GET'){
+          if(!match||match[2]&&match[2]!=='receipt')return refuse('NOT_FOUND');
+          if(request.headers['transfer-encoding']||request.headers['content-length']&&request.headers['content-length']!=='0')return refuse('UNEXPECTED_BODY');
+          return json(response,200,await genericRuntime.action(request,match[2]==='receipt'?'action-receipt':'action-inspect',{schema_version:'2.0',action_id:match[1]}));
+        }
+        if(request.method!=='POST')return refuse('NOT_FOUND');
+        if(request.headers['content-type']?.split(';')[0]!=='application/json')return refuse('INVALID_CONTENT_TYPE');
+        const input=await v2Body(request);
+        if(pathname==='/v2/actions')return json(response,200,await genericRuntime.action(request,'action-propose',input));
+        if(match?.[2]==='approval-requests'){if(input.action_id!==match[1])return refuse('INVALID_INPUT');return json(response,201,await genericRuntime.approvalRequest(request,input));}
+        if(!match?.[2]||match[2]==='receipt')return refuse('NOT_FOUND');if(input.action_id!==match[1])return refuse('INVALID_INPUT');
+        return json(response,200,await genericRuntime.action(request,match[2]==='execute'?'action-execute':'action-evaluate',input));
+      }
+      if(pathname==='/v2/tasks'||pathname.startsWith('/v2/tasks/')){
+        const refuse=(code:string)=>{const p=genericProblem(code,request.method??'GET');return json(response,p.status,p.value);};
+        if(!genericRuntime)return refuse('GENERIC_RUNTIME_UNAVAILABLE');
+        const url=new URL(request.url??'/', 'http://control.invalid');
+        const match=/^\/v2\/tasks\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(\/revocations)?$/.exec(pathname);
+        if(request.method==='GET'){
+          if(!match||match[2]||url.searchParams.getAll('digest').length!==1||[...url.searchParams.keys()].some(k=>k!=='digest'))return refuse('INVALID_INPUT');
+          if(request.headers['transfer-encoding']||request.headers['content-length']&&request.headers['content-length']!=='0')return refuse('UNEXPECTED_BODY');
+          return json(response,200,await genericRuntime.task(request,'task-inspect',{schema_version:'2.0',task_ref:{id:match[1],digest:url.searchParams.get('digest')}}));
+        }
+        if(request.method!=='POST')return refuse('NOT_FOUND');
+        if(url.search)return refuse('UNEXPECTED_SELECTOR');
+        if(request.headers['content-type']?.split(';')[0]!=='application/json')return refuse('INVALID_CONTENT_TYPE');
+        const input=await v2Body(request,98304);
+        if(pathname==='/v2/tasks')return json(response,200,await genericRuntime.task(request,'task-register',input));
+        if(match?.[2]){
+          if((input.task_ref as {id?:unknown})?.id!==match[1])return refuse('INVALID_INPUT');
+          return json(response,200,await genericRuntime.task(request,'task-revoke',input));
+        }
+        return refuse('NOT_FOUND');
+      }
+      if(['/v2/capabilities','/v2/connections','/v2/operations','/v2/task-drafts','/v2/operation-imports'].some(p=>pathname===p||pathname.startsWith(p+'/'))){
+        const reject=(error:string)=>{const p=genericProblem(error,request.method??'GET');return json(response,p.status,p.value);};
+        if(!genericAgentConfiguration)return reject('CONFIGURATION_UNAVAILABLE');
+        if(new URL(request.url??'/', 'http://control.invalid').search)return reject('UNEXPECTED_SELECTOR');
+        const identity=await genericAgentConfiguration.authenticate(request);telemetryTenantId=identity.tenantId;
+        const method=request.method??'GET';
+        if(method==='GET'&&(request.headers['transfer-encoding']||request.headers['content-length']&&request.headers['content-length']!=='0'))return reject('UNEXPECTED_BODY');
+        if(method==='POST'&&request.headers['content-type']?.split(';')[0]!=='application/json')return reject('INVALID_CONTENT_TYPE');
+        if(pathname==='/v2/capabilities'&&method==='GET')return json(response,200,await genericAgentConfiguration.catalog(identity));
+        const connection=/^\/v2\/connections\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(pathname);
+        if(connection&&method==='GET')return json(response,200,await genericAgentConfiguration.inspectConnection(identity,connection[1]!));
+        const connectionCheck=/^\/v2\/connections\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/checks$/.exec(pathname);
+        if(connectionCheck&&method==='POST'){
+          let input;try{input=decodeWire('generic-connection-check-request',Buffer.from(JSON.stringify(await v2Body(request,16384))));}catch{return reject('INVALID_INPUT');}if(input.connection_ref.id!==connectionCheck[1])return reject('INVALID_INPUT');
+          return json(response,200,await genericAgentConfiguration.checkConnection(identity,input));
+        }
+        if(pathname==='/v2/operation-imports'&&method==='POST'){
+          if(!operationImportDrafts)return reject('OPERATION_IMPORT_DRAFT_UNAVAILABLE');
+          let input;try{input=decodeWire('generic-operation-import-request',Buffer.from(JSON.stringify(await v2Body(request,1_052_672))));}catch{return reject('INVALID_INPUT');}
+          const context=await genericAgentConfiguration.importContext(identity,input.connection_ref);
+          const prepared=prepareOpenApiImport({tenantId:identity.tenantId,principalId:identity.principalId,roles:new Set(['policy_author'])},{spec:input.spec,connection_id:context.reference.id,origin:context.origin,authority_id:context.authority_id,account_id:context.account_id,credential_binding_id:context.credential_binding_id,publisher_id:context.publication.publisher_id});
+          const saved=await operationImportDrafts.create({tenantId:identity.tenantId,principalId:identity.principalId,idempotencyKey:input.idempotency_key,binding:prepared.binding,result:prepared.result,guard:c=>genericAgentConfiguration.lockDraftAuthor(c,identity)});
+          return json(response,201,{schema_version:'2.0',import_id:saved.import_id,connection_id:saved.connection_id,spec_digest:saved.spec_digest,status:saved.status,artifact:saved.result,publication_identity:context.publication,execution_authority:false});
+        }
+        const imported=/^\/v2\/operation-imports\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(pathname);
+        if(imported&&method==='GET'){
+          if(!operationImportDrafts)return reject('OPERATION_IMPORT_DRAFT_UNAVAILABLE');
+          const saved=await operationImportDrafts.read(identity.tenantId,imported[1]!,identity.principalId);
+          if(!saved||saved.connection_id!==identity.targetRef)return reject('NOT_FOUND');
+          await genericAgentConfiguration.inspectConnection(identity,saved.connection_id);
+          const publication=genericPublicationIdentity({tenantId:identity.tenantId,principalId:identity.principalId,roles:new Set(['console_reader'])});
+          if(saved.result?.drafts.some(d=>d.definition.publisher_id!==publication.publisher_id))return reject('TARGET_CHANGED');
+          return json(response,200,{schema_version:'2.0',import_id:saved.import_id,connection_id:saved.connection_id,spec_digest:saved.spec_digest,status:saved.status,artifact:saved.result,publication_identity:publication,execution_authority:false});
+        }
+        const operation=/^\/v2\/operations\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(pathname);
+        if(operation&&method==='GET')return json(response,200,await genericAgentConfiguration.inspectOperation(identity,operation[1]!));
+        if(pathname==='/v2/task-drafts'&&method==='POST')return json(response,200,await genericAgentConfiguration.submit(identity,await v2Body(request,98304)));
+        const draft=/^\/v2\/task-drafts\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(\/tests)?$/.exec(pathname);
+        if(draft&&(!draft[2]&&method==='GET'||draft[2]&&method==='POST')){
+          if(draft[2]&&Object.keys(await v2Body(request,1024)).length)return reject('UNEXPECTED_BODY');
+          return json(response,200,await genericAgentConfiguration.read(identity,draft[1]!,!!draft[2]));
+        }
+        return reject('NOT_FOUND');
+      }
+      if(pathname.startsWith("/v1/agent-configuration/")&&!pathname.startsWith("/v1/agent-configuration/credentials")){
+        if(!agentConfiguration)return json(response,503,{error:"CONFIGURATION_UNAVAILABLE"});
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        const identity=await agentConfiguration.authenticate(request);telemetryTenantId=identity.tenantId;
+        const method=request.method??"GET";
+        if(method==="GET"&&(request.headers['transfer-encoding']||request.headers['content-length']&&request.headers['content-length']!=="0"))return json(response,400,{error:"UNEXPECTED_BODY"});
+        if(method==="POST"&&request.headers['content-type']?.split(';')[0]!=="application/json")return json(response,400,{error:"INVALID_CONTENT_TYPE"});
+        if(pathname==="/v1/agent-configuration/capabilities"&&method==="GET")return json(response,200,await agentConfiguration.catalog(identity));
+        if(pathname==="/v1/agent-configuration/drafts"&&method==="POST")return json(response,200,await agentConfiguration.submit(identity,await body(request,98304)));
+        if(pathname==="/v1/agent-configuration/operations/import-preview"&&method==="POST"){
+          const result=previewAgentOpenApiImport(identity,await body(request,6_300_000));
+          if(Buffer.byteLength(JSON.stringify(result),"utf8")>MAX_BODY)return json(response,413,{error:"IMPORT_PREVIEW_TOO_LARGE"});
+          return json(response,200,result);
+        }
+        if(pathname==="/v1/agent-configuration/operations/import-drafts"&&method==="POST"){
+          if(!operationImportDrafts)return json(response,503,{error:"OPERATION_IMPORT_DRAFT_UNAVAILABLE"});
+          const requestBody=await body(request,6_300_000);
+          const {idempotency_key,...importInput}=requestBody;
+          const prepared=prepareAgentOpenApiImport(identity,importInput);
+          if(typeof idempotency_key!=="string")return json(response,400,{error:"IMPORT_REQUEST_INVALID"});
+          if(Buffer.byteLength(JSON.stringify(prepared.result),"utf8")>MAX_BODY-8192)return json(response,413,{error:"IMPORT_DRAFT_TOO_LARGE"});
+          return json(response,201,await operationImportDrafts.create({tenantId:identity.tenantId,principalId:identity.principalId,
+            idempotencyKey:idempotency_key,binding:prepared.binding,result:prepared.result}));
+        }
+        const agentImportDraft=/^\/v1\/agent-configuration\/operations\/import-drafts\/([a-f0-9-]{36})$/.exec(pathname);
+        if(agentImportDraft&&method==="GET"){
+          if(!operationImportDrafts)return json(response,503,{error:"OPERATION_IMPORT_DRAFT_UNAVAILABLE"});
+          const result=await operationImportDrafts.read(identity.tenantId,agentImportDraft[1]!);
+          // A configuration key may read only imports bound to its configured
+          // connection. Tenant isolation alone is too broad for a target-scoped key.
+          return result&&result.connection_id===identity.targetRef?json(response,200,result):json(response,404,{error:"NOT_FOUND"});
+        }
+        if(pathname==="/v1/agent-configuration/delegation-proposals"&&method==="POST")return json(response,200,await agentConfiguration.proposeDelegation(identity,await body(request,16384)));
+        if(pathname==="/v1/agent-configuration/root-grant-requests"&&method==="POST")return json(response,200,await agentConfiguration.requestRootGrant(identity,await body(request,16384)));
+        const grantRequest=/^\/v1\/agent-configuration\/root-grant-requests\/([a-f0-9-]{36})$/.exec(pathname);
+        if(grantRequest&&method==='GET')return json(response,200,await agentConfiguration.readRootGrantRequest(identity,grantRequest[1]!));
+        const draft=/^\/v1\/agent-configuration\/drafts\/([a-f0-9-]{36})(?:\/(exercise))?$/.exec(pathname);
+        if(draft&&((method==="GET"&&!draft[2])||(method==="POST"&&draft[2]==="exercise"))){
+          if(method==="POST"&&Object.keys(await body(request,1024)).length)return json(response,400,{error:"CONFIGURATION_INVALID_INPUT"});
+          return json(response,200,await agentConfiguration.read(identity,draft[1]!,Boolean(draft[2])));
+        }
+        return json(response,404,{error:"NOT_FOUND"});
+      }
       if (pathname === "/v1/fleet/policy-distribution" && request.method === "GET") {
         if (new URL(request.url ?? "/", "http://control.invalid").search) return json(response, 400, { error: "UNEXPECTED_SELECTOR" });
         if (request.headers["content-length"] && request.headers["content-length"] !== "0" || request.headers["transfer-encoding"]) return json(response, 400, { error: "UNEXPECTED_BODY" });
@@ -137,10 +313,43 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
         const result = await proposals.propose(request);
         return json(response, result.status, result.body);
       }
+      if(pathname==='/v1/actions/normalize/azure-blob-publish'&&request.method==='POST'){
+        const url=new URL(request.url??'/', 'http://control.invalid');
+        if(url.search||request.url?.includes('?'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(request.headers['content-type']?.split(';')[0]!=='application/json')return json(response,400,{error:'INVALID_CONTENT_TYPE'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeAzurePublication(request);return json(response,result.status,result.body);
+      }
+      if(pathname==='/v1/actions/normalize/github-merge'&&request.method==='POST'){
+        if(new URL(request.url??'/', 'http://control.invalid').search||request.url?.includes('?'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(request.headers['content-type']?.split(';')[0]!=='application/json')return json(response,400,{error:'INVALID_CONTENT_TYPE'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeGitHubMerge(request);return json(response,result.status,result.body);
+      }
+      if(pathname==='/v1/actions/normalize/github-new-release-tag'&&request.method==='POST'){
+        if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeGitHubReleaseTag(request);return json(response,result.status,result.body);
+      }
       if(pathname==='/v1/actions/normalize/native-application-secret-read'&&request.method==='POST'){
         if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
         if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
         const result=await proposals.normalizeApplicationSecret(request);return json(response,result.status,result.body);
+      }
+      if(pathname==='/v1/actions/normalize/gcp-cloud-run-create'&&request.method==='POST'){
+        if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeCloudRunCreation(request);return json(response,result.status,result.body);
+      }
+      if(pathname==='/v1/actions/normalize/gcp-cloud-run-delete'&&request.method==='POST'){
+        if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeCloudRunDeletion(request);return json(response,result.status,result.body);
+      }
+      if(pathname==='/v1/actions/normalize/kubernetes-deployment-image'&&request.method==='POST'){
+        if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!proposals)return json(response,503,{error:'NORMALIZER_UNAVAILABLE'});
+        const result=await proposals.normalizeKubernetes(request);return json(response,result.status,result.body);
       }
       if(pathname==='/v1/actions/normalize/postgres-destructive-sql'&&request.method==='POST'){
         if(new URL(request.url??'/', 'http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
@@ -161,7 +370,12 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
         return json(response, 200, await proposals.readEvents(request, workloadEventsMatch[1]!, query.get("cursor") ?? undefined, limit));
       }
       const workloadEvaluateMatch = /^\/v1\/actions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/evaluate$/.exec(pathname);
-
+      const workloadCollectCloudRunMatch = /^\/v1\/actions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/collect-cloud-run-state$/.exec(pathname);
+      if (workloadCollectCloudRunMatch && request.method === "POST") {
+        if (!proposals) return json(response, 503, { error: "ACTION_PROPOSAL_NOT_CONFIGURED" });
+        const result = await proposals.collectCloudRunState(request, workloadCollectCloudRunMatch[1]!);
+        return json(response, result.status, result.body);
+      }
       const workloadTaskReferenceMatch = /^\/v1\/actions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/task-reference$/.exec(pathname);
       if (workloadTaskReferenceMatch && request.method === "POST") {
         if (new URL(request.url ?? "/", "http://control.invalid").search) return json(response, 400, { error: "UNEXPECTED_SELECTOR" });
@@ -219,6 +433,67 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
       }
       const actor = await auth.authenticate(request);
       telemetryTenantId = actor.tenantId;
+      if(pathname==="/v1/operations/saas-planning-catalog"&&request.method==="GET"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(request.headers["transfer-encoding"]||request.headers["content-length"]&&request.headers["content-length"]!=="0")return json(response,400,{error:"UNEXPECTED_BODY"});
+        if(!actor.roles.has("console_reader"))return json(response,403,{error:"FORBIDDEN"});
+        return json(response,200,SAAS_PLANNING_CATALOG);
+      }
+      if(pathname==="/v1/operations/import-preview"&&request.method==="POST"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(request.headers["content-type"]?.split(";")[0]!=="application/json")return json(response,400,{error:"INVALID_CONTENT_TYPE"});
+        return json(response,200,previewOpenApiImport(actor,await body(request,6_300_000)));
+      }
+      if(pathname==="/v1/operations/import-drafts"&&request.method==="POST"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(request.headers["content-type"]?.split(";")[0]!=="application/json")return json(response,400,{error:"INVALID_CONTENT_TYPE"});
+        if(!operationImportDrafts)return json(response,503,{error:"OPERATION_IMPORT_DRAFT_UNAVAILABLE"});
+        const requestBody=await body(request,6_300_000);
+        const {idempotency_key,...importInput}=requestBody;
+        const prepared=prepareOpenApiImport(actor,importInput);
+        if(typeof idempotency_key!=="string")return json(response,400,{error:"IMPORT_REQUEST_INVALID"});
+        if(Buffer.byteLength(JSON.stringify(prepared.result),"utf8")>MAX_BODY-8192)return json(response,413,{error:"IMPORT_DRAFT_TOO_LARGE"});
+        return json(response,201,await operationImportDrafts.create({tenantId:actor.tenantId,principalId:actor.principalId,
+          idempotencyKey:idempotency_key,binding:prepared.binding,result:prepared.result}));
+      }
+      const humanImportActivationPreview=/^\/v1\/operations\/import-drafts\/([a-f0-9-]{36})\/activation-preview$/.exec(pathname);
+      if(humanImportActivationPreview&&request.method==="POST"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(request.headers["content-type"]?.split(";")[0]!=="application/json")return json(response,400,{error:"INVALID_CONTENT_TYPE"});
+        if(!actor.roles.has("console_reader")||!actor.roles.has("policy_operator"))return json(response,403,{error:"FORBIDDEN"});
+        if(!operationImportDrafts)return json(response,503,{error:"OPERATION_IMPORT_DRAFT_UNAVAILABLE"});
+        const input=await body(request,4096);
+        if(Object.keys(input).sort().join(",")!=="effect_reviewed,idempotency_key,operation_id,publisher_key_id,schema_reviewed"
+          ||typeof input.publisher_key_id!=="string"||typeof input.idempotency_key!=="string"||typeof input.operation_id!=="string"
+          ||input.schema_reviewed!==true||input.effect_reviewed!==true)return json(response,400,{error:"IMPORT_ACTIVATION_INVALID"});
+        const saved=await operationImportDrafts.read(actor.tenantId,humanImportActivationPreview[1]!);
+        if(!saved)return json(response,404,{error:"NOT_FOUND"});
+        const activation=prepareOperationPackActivation(actor,saved,input.publisher_key_id,input.idempotency_key,undefined,input.operation_id,
+          {schema_reviewed:true,effect_reviewed:true});
+        return json(response,200,activation);
+      }
+      const humanImportDraft=/^\/v1\/operations\/import-drafts\/([a-f0-9-]{36})$/.exec(pathname);
+      if(humanImportDraft&&request.method==="GET"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(request.headers["transfer-encoding"]||request.headers["content-length"]&&request.headers["content-length"]!=="0")return json(response,400,{error:"UNEXPECTED_BODY"});
+        if(!actor.roles.has("policy_author"))return json(response,403,{error:"FORBIDDEN"});
+        if(!operationImportDrafts)return json(response,503,{error:"OPERATION_IMPORT_DRAFT_UNAVAILABLE"});
+        const result=await operationImportDrafts.read(actor.tenantId,humanImportDraft[1]!);
+        return result?json(response,200,result):json(response,404,{error:"NOT_FOUND"});
+      }
+      if(pathname==="/v1/agent-configuration/credentials"&&request.method==="POST"){
+        if(!agentConfiguration)return json(response,503,{error:"CONFIGURATION_UNAVAILABLE"});
+        if(new URL(request.url??"/","http://control.invalid").search||request.headers['content-type']?.split(';')[0]!=="application/json")return json(response,400,{error:"CONFIGURATION_INVALID_INPUT"});
+        return json(response,201,await agentConfiguration.issue(actor,await body(request,8192)));
+      }
+      const revokeConfiguration=/^\/v1\/agent-configuration\/credentials\/([a-f0-9-]{36})\/revoke$/.exec(pathname);
+      if(revokeConfiguration&&request.method==="POST"){
+        if(!agentConfiguration)return json(response,503,{error:"CONFIGURATION_UNAVAILABLE"});
+        if(new URL(request.url??"/","http://control.invalid").search||request.headers['content-type']?.split(';')[0]!=="application/json")return json(response,400,{error:"CONFIGURATION_INVALID_INPUT"});
+        if(Object.keys(await body(request,1024)).length)return json(response,400,{error:"CONFIGURATION_INVALID_INPUT"});
+        return json(response,200,await agentConfiguration.revoke(actor,revokeConfiguration[1]!));
+      }
+
       const method = request.method ?? "GET";
       if((pathname==="/v1/console/action-inventory"||pathname==="/v1/console/incident-inventory")&&method==="GET"){
         if(!operations)return json(response,503,{error:"OPERATIONAL_SERVICE_UNAVAILABLE"});
@@ -308,6 +583,99 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
         if([...selectors.keys()].some(key=>key!=="cursor"||selectors.getAll(key).length!==1)||request.headers["transfer-encoding"]||(request.headers["content-length"]&&request.headers["content-length"]!=="0"))return json(response,400,{error:"UNEXPECTED_SELECTOR"});
         if(!operations)return json(response,503,{error:"WORKSPACE_DIRECTORY_UNAVAILABLE"});
         return json(response,200,await operations.workspaceOrganizations(actor,selectors.get("cursor")??undefined));
+      }
+      if(pathname==='/v1/billing/checkout/resolution/candidates'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckoutResolution)return json(response,503,{error:'BILLING_CHECKOUT_RESOLUTION_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckoutResolution.candidates(actor));
+      }
+      if(pathname==='/v1/billing/checkout/resolution/draft'&&method==='POST'){
+        if(new URL(request.url??'/','http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckoutResolution)return json(response,503,{error:'BILLING_CHECKOUT_RESOLUTION_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckoutResolution.draft(actor,await body(request)));
+      }
+      if(pathname==='/v1/billing/checkout/inspection/draft'&&method==='POST'){
+        if(new URL(request.url??'/','http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckoutInspection||!billingCheckout)return json(response,503,{error:'BILLING_CHECKOUT_INSPECTION_NOT_CONFIGURED'});
+        const input=await body(request);if(Object.keys(input).length!==1||typeof input.operation_key!=='string')return json(response,400,{error:'BILLING_CHECKOUT_INSPECTION_INVALID'});
+        return json(response,200,await billingCheckout.inspectionDraft(actor,input.operation_key));
+      }
+      if(pathname==='/v1/billing/checkout/binding/candidates'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckoutBinding)return json(response,503,{error:'BILLING_CHECKOUT_BINDING_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckoutBinding.candidates(actor));
+      }
+      if(pathname==='/v1/billing/checkout/binding/draft'&&method==='POST'){
+        if(new URL(request.url??'/','http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckoutBinding)return json(response,503,{error:'BILLING_CHECKOUT_BINDING_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckoutBinding.draft(actor,await body(request)));
+      }
+      if(pathname==='/v1/billing/checkout/offers'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckouts)return json(response,503,{error:'BILLING_CHECKOUT_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckouts.inventory(actor));
+      }
+      if(pathname==='/v1/billing/checkout/draft'&&method==='POST'){
+        if(new URL(request.url??'/','http://control.invalid').search)return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckouts)return json(response,503,{error:'BILLING_CHECKOUT_NOT_CONFIGURED'});
+        return json(response,200,await billingCheckouts.draft(actor,await body(request)));
+      }
+      if(['/v1/billing/checkout/outcome','/v1/billing/checkout/readback'].includes(pathname)&&method==='GET'){
+        const selectors=new URL(request.url??'/','http://control.invalid').searchParams;
+        if([...selectors.keys()].some(key=>key!=='operation_key')||selectors.getAll('operation_key').length!==1||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingCheckout)return json(response,503,{error:'BILLING_CHECKOUT_NOT_CONFIGURED'});
+        return json(response,200,pathname.endsWith('/readback')?await billingCheckout.readback(actor,selectors.get('operation_key')!):await billingCheckout.outcome(actor,selectors.get('operation_key')!));
+      }
+      if(pathname==="/v1/billing/portal/outcome"&&method==="GET"){
+        const selectors=new URL(request.url??"/","http://control.invalid").searchParams;
+        if([...selectors.keys()].some(key=>key!=='operation_key')||selectors.getAll('operation_key').length!==1||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingPortal)return json(response,503,{error:'BILLING_PORTAL_NOT_CONFIGURED'});
+        return json(response,200,await billingPortal.outcome(actor,selectors.get('operation_key')!));
+      }
+      if(pathname==="/v1/billing/portal/preparation"&&method==="GET"){
+        if(new URL(request.url??"/","http://control.invalid").search||request.headers["transfer-encoding"]||(request.headers["content-length"]&&request.headers["content-length"]!=="0"))return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(!billingAccounts)return json(response,503,{error:"BILLING_ACCOUNT_UNAVAILABLE"});
+        return json(response,200,await billingAccounts.portalPreparation(actor));
+      }
+      if(pathname==="/v1/billing/portal/draft"&&method==="POST"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(!billingAccounts)return json(response,503,{error:"BILLING_ACCOUNT_UNAVAILABLE"});
+        return json(response,200,await billingAccounts.portalDraft(actor,await body(request)));
+      }
+      if(pathname==='/v1/billing/invoice/portal'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingAccounts)return json(response,503,{error:'BILLING_INVOICE_UNAVAILABLE'});
+        return json(response,200,await billingAccounts.invoicePortalStatus(actor));
+      }
+      if(pathname==='/v1/billing/invoice'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingAccounts)return json(response,503,{error:'BILLING_INVOICE_UNAVAILABLE'});
+        return json(response,200,await billingAccounts.invoiceStatus(actor));
+      }
+      if(pathname==='/v1/billing/usage'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingAccounts||!operations)return json(response,503,{error:'BILLING_USAGE_UNAVAILABLE'});
+        return json(response,200,await billingAccounts.usage(actor,operations));
+      }
+      if(pathname==='/v1/billing/financial'&&method==='GET'){
+        if(new URL(request.url??'/','http://control.invalid').search||request.headers['transfer-encoding']||(request.headers['content-length']&&request.headers['content-length']!=='0'))return json(response,400,{error:'UNEXPECTED_SELECTOR'});
+        if(!billingAccounts)return json(response,503,{error:'BILLING_ACCOUNT_NOT_CONFIGURED'});
+        return json(response,200,await billingAccounts.financialStatus(actor));
+      }
+      if(pathname==="/v1/billing/status"&&method==="GET"){
+        if(new URL(request.url??"/","http://control.invalid").search||request.headers["transfer-encoding"]||(request.headers["content-length"]&&request.headers["content-length"]!=="0"))return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(!billingAccounts)return json(response,503,{error:"BILLING_ACCOUNT_UNAVAILABLE"});
+        return json(response,200,await billingAccounts.status(actor));
+      }
+      if(pathname==="/v1/billing/account"&&method==="GET"){
+        if(new URL(request.url??"/","http://control.invalid").search||request.headers["transfer-encoding"]||(request.headers["content-length"]&&request.headers["content-length"]!=="0"))return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(!billingAccounts)return json(response,503,{error:"BILLING_ACCOUNT_UNAVAILABLE"});
+        return json(response,200,await billingAccounts.inventory(actor));
+      }
+      if(pathname==="/v1/billing/account/initial-draft"&&method==="POST"){
+        if(new URL(request.url??"/","http://control.invalid").search)return json(response,400,{error:"UNEXPECTED_SELECTOR"});
+        if(!billingAccounts)return json(response,503,{error:"BILLING_ACCOUNT_UNAVAILABLE"});
+        return json(response,200,await billingAccounts.draft(actor,await body(request)));
       }
       const channelHistoryMatch=/^\/v1\/actions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/channel-notification-history$/.exec(pathname);
       if(channelHistoryMatch&&method==='GET'){
@@ -560,6 +928,12 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
         if (!operations) return json(response, 503, { error: "OPERATIONAL_SERVICE_UNAVAILABLE" });
         return json(response, 200, await operations.approvals(actor));
       }
+      if (pathname === "/v1/evidence/control-map" && method === "GET") {
+        if (!operations) return json(response, 503, { error: "OPERATIONAL_SERVICE_UNAVAILABLE" });
+        const selectors = new URL(request.url ?? "/", "http://control.invalid").searchParams;
+        if ([...selectors.keys()].some(key => !["control", "receiptId"].includes(key)) || selectors.getAll("control").length !== 1) return json(response, 400, {error:"INVALID_EVIDENCE_QUERY"});
+        return json(response, 200, await operations.evidenceControlMap(actor, selectors.get("control")!, selectors.getAll("receiptId")));
+      }
       if ((pathname === "/v1/evidence" || pathname === "/v1/evidence/history") && method === "GET") {
         if (!operations) return json(response, 503, { error: "OPERATIONAL_SERVICE_UNAVAILABLE" });
         const selectors = new URL(request.url ?? "/", "http://control.invalid").searchParams;
@@ -623,6 +997,7 @@ export function createControlServer(lifecycle: PolicyLifecycle, auth: ControlAut
       }
       return json(response, 404, { error: "NOT_FOUND" });
     } catch (error) {
+      if(request.url?.startsWith('/v2/')){const p=genericProblem(error,request.method??'GET');return json(response,p.status,p.value);}
       if (error instanceof ActionProposalError) return json(response, error.status, { error: error.code });
       const message = error instanceof Error ? error.message : "REQUEST_FAILED";
       if (message === "AUTHENTICATION_FAILED") return json(response, 401, { error: message });

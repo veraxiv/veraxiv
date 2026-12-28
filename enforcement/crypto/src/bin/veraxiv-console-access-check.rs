@@ -5,7 +5,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
-use veraxiv_crypto::console_access_witness::{parse_trust, Epoch};
+use veraxiv_crypto::console_access_witness::{Epoch, parse_trust};
 fn run() -> Result<(), ()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let (path, tenant, principal, mode) = match args.as_slice() {

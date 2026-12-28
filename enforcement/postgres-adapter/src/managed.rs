@@ -95,8 +95,11 @@ impl ManagedPostgresAdapter {
                 .inner
                 .lock()
                 .map_err(|_| veraxiv_adapter_sdk::Error::InvalidObservation)?;
-            snapshot_digest(&mut inner.client, &self.database, &compiled, !before)
-                .map_err(sdk_error)?
+            let mut transaction=inner.client.build_transaction().read_only(true).start().map_err(|_|veraxiv_adapter_sdk::Error::InvalidObservation)?;
+            transaction.batch_execute("SET LOCAL statement_timeout='3s'; SET LOCAL lock_timeout='1s'").map_err(|_|veraxiv_adapter_sdk::Error::InvalidObservation)?;
+            let observed=snapshot_digest(&mut transaction, &self.database, &compiled, !before).map_err(sdk_error)?;
+            transaction.commit().map_err(|_|veraxiv_adapter_sdk::Error::InvalidObservation)?;
+            observed
         };
         let action_id = intent["action_id"]
             .as_str()

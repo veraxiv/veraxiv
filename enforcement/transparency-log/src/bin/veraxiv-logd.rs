@@ -25,6 +25,8 @@ const MAX_HEADER: usize = 8192;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Configuration {
+    #[serde(default)]
+    generic_v2: bool,
     socket_path: String,
     #[serde(default)]
     socket_gid: Option<u32>,
@@ -113,8 +115,8 @@ fn checkpoint_signing(config:&Configuration)->Result<(Box<dyn ScopedSigner>,Trus
             let history_path=config.checkpoint_key_history_file.as_ref().ok_or("CHECKPOINT_HISTORY_REQUIRED")?;
             let history=veraxiv_crypto::history::trusted_history(&secure_read(Path::new(history_path),MAX_CONFIG)?,&config.tenant_id,"log-checkpoint",config.checkpoint_p256_enabled).map_err(|_|"CHECKPOINT_HISTORY_INVALID")?;
             let key=history.iter().find(|key|key.key_id==config.checkpoint_key_id && key.issuer==config.issuer && key.not_before==config.not_before && key.not_after==config.not_after && key.algorithm==Algorithm::P256).ok_or("CHECKPOINT_HISTORY_MISMATCH")?.clone();
-            let profile=veraxiv_local_policy_signer::managed_profile::ManagedProfile::read(Path::new(path))?;
-            let signer=profile.signer(&key,Utc::now())?;return Ok((Box::new(signer),key));
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,Utc::now())?;
+            let signer=veraxiv_crypto::signing::CheckedP256Signer::new(backend,key.clone(),config.checkpoint_p256_enabled).map_err(|_|"CHECKPOINT_KEY_INVALID")?;return Ok((Box::new(signer),key));
         }
         #[cfg(not(feature="aws-kms"))]
         {let _=path;return Err("CHECKPOINT_KMS_FEATURE_REQUIRED");}
@@ -145,7 +147,7 @@ fn make_log(config: Configuration) -> Result<(TransparencyLog, String), &'static
         receipt_keys.push(TrustedKey {
             tenant_id: config.tenant_id.clone(),
             issuer: entry.issuer.clone(),
-            kind: "execution-receipt".into(),
+            kind: if config.generic_v2 {"generic-receipt-disclosure"} else {"execution-receipt"}.into(),
             key_id: entry.key_id.clone(),
             algorithm,
             public_key: decode_hex(&entry.public_key_hex)?,
@@ -165,7 +167,8 @@ fn make_log(config: Configuration) -> Result<(TransparencyLog, String), &'static
         algorithm: checkpoint_trust.algorithm,
     };
     let socket_path = config.socket_path;
-    let log = TransparencyLog::connect_scoped(
+    let connect = if config.generic_v2 {TransparencyLog::connect_generic_scoped} else {TransparencyLog::connect_scoped};
+    let log = connect(
         config.runtime_dsn,
         identity,
         receipt_keys,
@@ -186,6 +189,18 @@ fn decode_append_body(raw: &[u8]) -> Result<Vec<u8>, &'static str> {
     veraxiv_contracts::validate("execution-receipt-envelope", envelope)
         .map_err(|_| "RECEIPT_SCHEMA_INVALID")?;
     veraxiv_crypto::canonicalize_value(envelope).map_err(|_| "REQUEST_INVALID")
+}
+
+fn decode_generic_append_body(raw: &[u8]) -> Result<Value, &'static str> {
+    let value = veraxiv_crypto::parse(raw).map_err(|_| "REQUEST_INVALID")?;
+    let object = value.as_object().ok_or("REQUEST_INVALID")?;
+    if object.len()!=2 || !object.contains_key("disclosure") || !object.contains_key("previous_tree_size") {
+        return Err("REQUEST_INVALID");
+    }
+    let previous = value["previous_tree_size"].as_u64().filter(|n| *n<=1_000_000).ok_or("REQUEST_INVALID")?;
+    veraxiv_contracts::validate("generic-receipt-disclosure-envelope", &value["disclosure"]).map_err(|_| "RECEIPT_SCHEMA_INVALID")?;
+    let receipt=veraxiv_crypto::canonicalize_value(&value["disclosure"]).map_err(|_| "REQUEST_INVALID")?;
+    Ok(json!({"receipt":receipt,"previous_tree_size":previous,"generic_v2":true}))
 }
 
 fn read_request(stream: &mut UnixStream) -> Result<(u16, Value), &'static str> {
@@ -257,6 +272,14 @@ fn read_request(stream: &mut UnixStream) -> Result<(u16, Value), &'static str> {
     stream
         .read_exact(&mut body)
         .map_err(|_| "REQUEST_INVALID")?;
+    if method == "POST" && path == "/v2/checkpoint" {
+        let value=veraxiv_crypto::parse(&body).map_err(|_|"REQUEST_INVALID")?;
+        if value.as_object().is_none_or(|object| !object.is_empty()) {return Err("REQUEST_INVALID");}
+        return Ok((200,json!({"snapshot":true})));
+    }
+    if method == "POST" && path == "/v2/receipts/append" {
+        return Ok((200,decode_generic_append_body(&body)?));
+    }
     let status = if method == "POST" && path == "/v1/receipts/append" {
         200
     } else {
@@ -289,9 +312,9 @@ fn response(stream: &mut UnixStream, status: u16, body: &Value) {
         .and_then(|_| stream.write_all(&raw));
 }
 
-fn append(log: &TransparencyLog, receipt: &[u8]) -> Result<Value, (u16, &'static str)> {
+fn append(log: &TransparencyLog, receipt: &[u8], previous: u64, generic: bool) -> Result<Value, (u16, &'static str)> {
     let commit = log
-        .append(receipt, Utc::now(), 0)
+        .append(receipt, Utc::now(), previous)
         .map_err(|error| match error {
             LogError::Invalid => (400, "receipt_invalid"),
             LogError::UntrustedReceipt => (403, "receipt_untrusted"),
@@ -301,7 +324,7 @@ fn append(log: &TransparencyLog, receipt: &[u8]) -> Result<Value, (u16, &'static
     let checkpoint =
         veraxiv_crypto::parse(&commit.checkpoint_envelope).map_err(|_| (503, "log_unavailable"))?;
     Ok(json!({
-        "schema_version":"1.0",
+        "schema_version":if generic {"2.0"} else {"1.0"},
         "receipt_id":commit.receipt_id,
         "receipt_digest":commit.receipt_digest,
         "tree_size":commit.tree_size,
@@ -318,6 +341,13 @@ fn serve_connection(stream: &mut UnixStream, log: &TransparencyLog) {
     match read_request(stream) {
         Ok((404, body)) => response(stream, 404, &body),
         Ok((_, body)) => {
+            if body["snapshot"] == true {
+                match log.snapshot_generic(Utc::now()).and_then(|bytes| veraxiv_crypto::parse(&bytes).map_err(|_|LogError::Invalid)) {
+                    Ok(checkpoint)=>response(stream,200,&json!({"schema_version":"2.0","checkpoint":checkpoint})),
+                    Err(_)=>response(stream,503,&json!({"error":"log_unavailable"})),
+                }
+                return;
+            }
             let receipt = body["receipt"]
                 .as_array()
                 .and_then(|array| array.iter().map(Value::as_u64).collect::<Option<Vec<_>>>())
@@ -328,7 +358,7 @@ fn serve_connection(stream: &mut UnixStream, log: &TransparencyLog) {
                         .collect::<Option<Vec<_>>>()
                 });
             match receipt {
-                Some(receipt) => match append(log, &receipt) {
+                Some(receipt) => match append(log, &receipt, body["previous_tree_size"].as_u64().unwrap_or(0), body["generic_v2"]==true) {
                     Ok(result) => response(stream, 200, &result),
                     Err((status, code)) => response(stream, status, &json!({"error":code})),
                 },

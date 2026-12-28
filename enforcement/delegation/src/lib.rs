@@ -69,10 +69,14 @@ pub(crate) fn time(v: &Value, k: &str) -> Result<DateTime<Utc>> {
         .map_err(|_| Error::Malformed)
 }
 pub(crate) fn validate(schema: &str, v: &Value) -> Result<()> {
-    veraxiv_contracts::validate(schema, v).map_err(|_| Error::Malformed)
+    let selected=if v["schema_version"]=="2.0" && schema.starts_with("delegation-"){
+        format!("generic-{schema}")
+    }else{schema.to_owned()};
+    veraxiv_contracts::validate(&selected, v).map_err(|_| Error::Malformed)
 }
 pub(crate) fn digest(kind: &str, v: &Value) -> Result<String> {
-    veraxiv_crypto::object_digest(kind, &serde_json::to_vec(v).map_err(|_| Error::Malformed)?)
+    let raw=serde_json::to_vec(v).map_err(|_|Error::Malformed)?;
+    (if v["schema_version"]=="2.0"{veraxiv_crypto::object_digest_v2(kind,&raw)}else{veraxiv_crypto::object_digest(kind,&raw)})
         .map_err(|_| Error::Malformed)
 }
 pub(crate) fn now() -> DateTime<Utc> {
@@ -137,3 +141,10 @@ mod schema_tests {
 
 #[cfg(test)]
 mod custody_tests;
+
+#[cfg(test)]
+mod generic_scope_tests;
+
+pub mod generic_scope;
+#[cfg(test)]
+mod generic_effect_limit_tests;

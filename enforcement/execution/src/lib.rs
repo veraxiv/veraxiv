@@ -1,17 +1,43 @@
 //! Durable execution claim reservation. Claiming never calls a target; the later
 //! credential-holding adapter must obtain a separately committed Rust admission.
-pub mod approval_delivery_context;
-pub mod decision_custody;
-pub mod gateway_telemetry;
 pub mod application_secret_admission;
+pub mod application_secret_configuration;
 pub mod application_secret_dispatch;
 pub mod application_secret_observation;
-pub mod application_secret_configuration;
+pub mod approval_delivery_context;
+pub mod azure_publication;
+pub mod cloudrun_creation;
+pub mod cloudrun_deletion;
+pub mod collection_worker;
+pub mod decision_custody;
+pub mod gateway_telemetry;
+mod generic;
+pub mod github_release_admission;
+pub mod github_release_configuration;
+pub mod github_release_dispatch;
+pub mod github_release_evidence;
+pub mod github_release_observation;
+pub mod github_release_reconciliation;
+pub mod github_review_context;
+mod kubernetes_admission;
+pub mod kubernetes_dispatch;
+pub mod kubernetes_gate;
+pub mod kubernetes_manifest;
+pub mod kubernetes_observation;
+pub mod kubernetes_reconciliation;
+pub mod kubernetes_review;
 pub mod model_attempt;
 pub mod model_configuration;
 pub mod model_orchestration;
 pub mod proposal;
 pub mod runtime_target_configuration;
+pub use generic::Evaluation as GenericEvaluation;
+#[cfg(feature = "acceptance")]
+pub use generic::acceptance_backdate_next_decision;
+#[cfg(feature = "acceptance")]
+pub use generic::Fault as GenericAdmissionFault;
+pub use generic::Preparation as GenericPreparation;
+pub use generic::Signing as GenericAdmissionSigning;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -28,6 +54,7 @@ use veraxiv_policy::{DecisionExpectation, verify_policy_decision};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Configuration,
+    ArchitecturalConflict,
     Request,
     Authentication,
     Forbidden,
@@ -42,6 +69,9 @@ pub enum Error {
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if *self == Self::ArchitecturalConflict {
+            return write!(f, "ARCHITECTURAL_CONFLICT");
+        }
         write!(f, "{self:?}")
     }
 }
@@ -233,7 +263,9 @@ fn store_evaluated_action(
     {
         return Err(Error::InvalidDecision);
     }
-    if decision.outcome() != "ALLOW"
+    if !github_release_admission::decision_matches(intent, decision_envelope)
+        || !kubernetes_admission::decision_matches(intent, decision_envelope)
+        || decision.outcome() != "ALLOW"
         || decision_envelope["payload"]["principal_id"] != principal
         || decision_envelope["payload"]
             .get("agent_id")
@@ -788,7 +820,9 @@ fn reserve_claim(
             verifier.p256_enabled,
         )
         .map_err(|_| Error::InvalidDecision)?;
-        if decision.outcome() != "ALLOW"
+        if !github_release_admission::decision_matches(&intent, &envelope)
+            || !kubernetes_admission::decision_matches(&intent, &envelope)
+            || decision.outcome() != "ALLOW"
             || envelope["payload"]["principal_id"] != principal
         {
             return Err(Error::InvalidDecision);
@@ -1044,6 +1078,27 @@ mod acceptance {
     };
     use veraxiv_crypto::{Algorithm, LocalSecret, LocalSigner};
 
+    // A failed assertion must not leave a native service running after this
+    // disposable fixture's PostgreSQL and socket directory are removed.
+    struct TestProcess(std::process::Child);
+    impl std::ops::Deref for TestProcess {
+        type Target = std::process::Child;
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+    impl std::ops::DerefMut for TestProcess {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
+        }
+    }
+    impl Drop for TestProcess {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     fn key(
         tenant: &str,
         issuer: &str,
@@ -1120,7 +1175,9 @@ mod acceptance {
             "principal_id":intent["principal_id"],"agent_id":intent["agent_id"],"agent_instance_id":intent["agent_instance_id"],
             "policy_bundle_digest":bundle_digest,"activation_generation":activation_generation,
             "delegation_state_digest":stable_delegation_digest,"delegation_generation":delegation_generation,
-            "evidence_root":format!("sha256:{}","e".repeat(64)),"signal_refs":[],"outcome":"ALLOW",
+            // This local-conformance fixture has no observed evidence records.
+            // Commit the real empty set; invented digest bytes are not proof.
+            "evidence_root":veraxiv_crypto::raw_digest(b""),"signal_refs":[],"outcome":"ALLOW",
             "reason_codes":[],"matched_rules":["s06-acceptance"],"required_obligations":[],"risk_tier":"R1",
             "expires_at":(now+chrono::Duration::minutes(2)).to_rfc3339_opts(SecondsFormat::Millis,true),
             "nonce":URL_SAFE_NO_PAD.encode([41u8;32])
@@ -1439,19 +1496,59 @@ mod acceptance {
         let runner_action_id = format!("act-{}", fresh_id().unwrap());
         runner_intent["action_id"] = json!(runner_action_id);
         runner_intent["idempotency_key"] = json!(format!("proposal-{}", fresh_id().unwrap()));
+        let cloudrun_sidecar_bin = std::env::var("VERAXIV_S06_T32_CLOUDRUN_SIDECAR_BIN").ok();
+        let cloudrun_enabled = cloudrun_sidecar_bin.is_some();
+        if cloudrun_enabled {
+            runner_intent["action_type"] = json!("deploy.promote");
+            runner_intent["normalizer_id"] = json!("gcp-cloud-run");
+            runner_intent["resource"] = json!({
+                "provider":"gcp","type":"cloud_run_service","project":"veraxiv-test",
+                "region":"us-central1","service":"api-staging","environment":"staging"
+            });
+            runner_intent["parameters"] = json!({
+                "image_digest":format!("sha256:{}","b".repeat(64)),
+                "revision":"api-staging-00005-def",
+                "traffic":[{"revision":"api-staging-00005-def","percent":100}],
+                "expected_current_image":format!("us-docker.pkg.dev/veraxiv-test/app/api@sha256:{}","a".repeat(64)),
+                "expected_generation":"4","expected_etag":"etag-4",
+                "expected_serving_revision":"api-staging-00004-abc"
+            });
+        }
         let runner_action_digest = digest_action(&runner_intent).unwrap();
         let mut runner_decision = admission_decision.clone();
         runner_decision["decision_id"] = json!("decision-s07-runner");
         runner_decision["action_id"] = json!(runner_action_id);
         runner_decision["action_digest"] = json!(runner_action_digest);
         runner_decision["nonce"] = json!(URL_SAFE_NO_PAD.encode([43u8; 32]));
+        if cloudrun_enabled {
+            runner_decision["delegation_state_digest"] =
+                json!(std::env::var("VERAXIV_S06_T32_CLOUDRUN_DELEGATION_DIGEST").unwrap());
+            runner_decision["delegation_generation"] = json!(
+                std::env::var("VERAXIV_S06_T32_CLOUDRUN_DELEGATION_GENERATION")
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+            );
+        }
         let runner_decision_envelope: Value = serde_json::from_slice(
             &policy_signer
                 .sign(&serde_json::to_vec(&runner_decision).unwrap(), now)
                 .unwrap(),
         )
         .unwrap();
-        let runner_adapter = adapter.clone();
+        if cloudrun_enabled {
+            veraxiv_contracts::validate("action-intent", &runner_intent)
+                .unwrap_or_else(|error| panic!("T32 Cloud Run intent schema failed: {error:?}"));
+        }
+        let runner_adapter = if cloudrun_enabled {
+            AdapterBinding {
+                adapter_id: "gcp-cloud-run".into(),
+                version: "1.0".into(),
+                audience: "veraxiv-cloudrun-adapter".into(),
+            }
+        } else {
+            adapter.clone()
+        };
         service
             .record_evaluated_action(
                 &mut admission_identity,
@@ -1482,7 +1579,44 @@ mod acceptance {
         fs::set_permissions(&runner_dir, fs::Permissions::from_mode(0o700)).unwrap();
         let runner_socket = runner_dir.join("runner.sock");
         let runner_config = runner_dir.join("runner.json");
-        let runner_config_value = json!({"socket_path":runner_socket,"runtime_dsn":runtime_dsn,"tenant_id":tenant,"allowed_uids":[unsafe{libc::geteuid()}],"issuer":"execution-issuer","key_id":"execution-key","public_key_hex":execution_public_hex,"not_before":(now-chrono::Duration::minutes(5)).to_rfc3339(),"not_after":(now+chrono::Duration::hours(1)).to_rfc3339()});
+        let cloudrun_socket = runner_dir.join("cloudrun.sock");
+        let cloudrun_result = runner_dir.join("cloudrun-result.json");
+        let mut cloudrun_sidecar = if let Some(binary) = cloudrun_sidecar_bin.as_deref() {
+            let mut child = Command::new(binary)
+                .arg("-test.run=^TestT32CloudRunSidecarProcess$")
+                .env("VERAXIV_T32_CLOUDRUN_SIDECAR_SOCKET", &cloudrun_socket)
+                .env("VERAXIV_T32_CLOUDRUN_SIDECAR_RESULT", &cloudrun_result)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map(TestProcess)
+                .unwrap();
+            for _ in 0..500 {
+                if cloudrun_socket.exists() {
+                    break;
+                }
+                if let Some(status) = child.try_wait().unwrap() {
+                    let mut diagnostics = String::new();
+                    if let Some(mut stderr) = child.stderr.take() {
+                        let _ = stderr.read_to_string(&mut diagnostics);
+                    }
+                    panic!("Cloud Run sidecar exited before binding: {status}: {diagnostics}");
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                cloudrun_socket.exists(),
+                "private Cloud Run sidecar socket did not appear"
+            );
+            Some(child)
+        } else {
+            None
+        };
+        let mut runner_config_value = json!({"socket_path":runner_socket,"runtime_dsn":runtime_dsn,"tenant_id":tenant,"allowed_uids":[unsafe{libc::geteuid()}],"issuer":"execution-issuer","key_id":"execution-key","public_key_hex":execution_public_hex,"not_before":(now-chrono::Duration::minutes(5)).to_rfc3339(),"not_after":(now+chrono::Duration::hours(1)).to_rfc3339()});
+        if cloudrun_enabled {
+            runner_config_value["cloudrun_socket_path"] = json!(cloudrun_socket);
+            runner_config_value["cloudrun"] = json!({"project":"veraxiv-test","region":"us-central1","service":"api-staging","environment":"staging","image_repository":"us-docker.pkg.dev/veraxiv-test/app/api"});
+        }
         fs::write(
             &runner_config,
             serde_json::to_vec(&runner_config_value).unwrap(),
@@ -1501,6 +1635,7 @@ mod acceptance {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
+            .map(TestProcess)
             .unwrap();
         for _ in 0..100 {
             if runner_socket.exists() {
@@ -1541,6 +1676,13 @@ mod acceptance {
         replay_stream.read_to_end(&mut replay_response).unwrap();
         runner.kill().unwrap();
         runner.wait().unwrap();
+        if let Some(mut sidecar) = cloudrun_sidecar.take() {
+            let status = sidecar.wait().unwrap();
+            assert!(
+                status.success(),
+                "private Cloud Run sidecar failed: {status}"
+            );
+        }
         let mut runner_diagnostics = String::new();
         if let Some(mut stderr) = runner.stderr.take() {
             let _ = stderr.read_to_string(&mut runner_diagnostics);
@@ -1558,15 +1700,29 @@ mod acceptance {
         let completed=Client::connect(&migrator_dsn,NoTls).unwrap().query_one("SELECT status,result FROM vrx_execution.dispatch_admissions WHERE tenant_id=$1 AND authorization_id=$2",&[&tenant,&runner_admission.authorization_id]).unwrap();
         assert_eq!(completed.get::<_, &str>(0), "COMPLETED");
         let result: Value = completed.get(1);
-        assert_eq!(result["target"], "local-conformance");
-        let completed_local=Client::connect(&migrator_dsn,NoTls).unwrap().query_one("SELECT content_digest,last_action_id FROM vrx_execution.local_conformance_state WHERE tenant_id=$1 AND resource_id=$2",&[&tenant,&runner_intent["resource"]["id"].as_str().unwrap()]).unwrap();
-        assert_eq!(
-            completed_local.get::<_, &str>(0),
-            runner_intent["parameters"]["content_digest"]
-                .as_str()
-                .unwrap()
-        );
-        assert_eq!(completed_local.get::<_, &str>(1), runner_action_id);
+        if cloudrun_enabled {
+            assert_eq!(result["target"], "cloud-run");
+            assert_eq!(
+                result["provider_result"]["revision"],
+                "api-staging-00005-def"
+            );
+            let sidecar_result: Value =
+                serde_json::from_slice(&fs::read(&cloudrun_result).unwrap()).unwrap();
+            assert_eq!(sidecar_result["patches"], 1);
+            assert_eq!(sidecar_result["service_reads"], 2);
+            assert_eq!(sidecar_result["revision_reads"], 2);
+            assert_eq!(sidecar_result["target"], "api-staging");
+        } else {
+            assert_eq!(result["target"], "local-conformance");
+            let completed_local=Client::connect(&migrator_dsn,NoTls).unwrap().query_one("SELECT content_digest,last_action_id FROM vrx_execution.local_conformance_state WHERE tenant_id=$1 AND resource_id=$2",&[&tenant,&runner_intent["resource"]["id"].as_str().unwrap()]).unwrap();
+            assert_eq!(
+                completed_local.get::<_, &str>(0),
+                runner_intent["parameters"]["content_digest"]
+                    .as_str()
+                    .unwrap()
+            );
+            assert_eq!(completed_local.get::<_, &str>(1), runner_action_id);
+        }
         let receipt_state: String = Client::connect(&migrator_dsn, NoTls)
             .unwrap()
             .query_one(
@@ -1656,6 +1812,7 @@ mod acceptance {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
+            .map(TestProcess)
             .unwrap();
         for _ in 0..100 {
             if recovery_socket.exists() {
@@ -1713,8 +1870,12 @@ mod acceptance {
         // checkpoint/inclusion independently before COMMITTED.
         let receipt_worker = std::env::var("VERAXIV_S07_RECEIPT_WORKER_BIN").unwrap();
         let logd_bin = std::env::var("VERAXIV_S11_LOGD_BIN").unwrap();
-        let receipt_dir =
-            std::env::temp_dir().join(format!("receipt-{}", &fresh_id().unwrap()[..8]));
+        // The worker deliberately refuses aliased private paths. On macOS the
+        // system temp directory may be /var while its canonical parent is
+        // /private/var; provide the real path rather than relaxing that guard.
+        let receipt_dir = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("receipt-{}", &fresh_id().unwrap()[..8]));
         fs::create_dir(&receipt_dir).unwrap();
         fs::set_permissions(&receipt_dir, fs::Permissions::from_mode(0o700)).unwrap();
         let log_socket = receipt_dir.join("logd.sock");
@@ -1787,6 +1948,7 @@ mod acceptance {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
+            .map(TestProcess)
             .unwrap();
         for _ in 0..100 {
             if log_socket.exists() {
@@ -1823,10 +1985,8 @@ mod acceptance {
             "receipt worker failed: {}",
             String::from_utf8_lossy(&committed.stderr)
         );
-        // This fixture tenant is also used by earlier S06 integration cases.
-        // Those cases may have their own terminal receipts in the same outbox,
-        // so assert the exact three authorizations created by this scenario
-        // rather than assuming the tenant-wide log is otherwise empty.
+        // Assert the exact completed and restart-unknown authorizations created
+        // by this scenario, including their one-to-one log commitments.
         let receipt_counts=Client::connect(&migrator_dsn,NoTls).unwrap().query_one(
             "SELECT (SELECT count(*) FROM vrx_execution.execution_receipt_outbox WHERE tenant_id=$1 AND authorization_id IN ($2,$3,$4) AND status='COMMITTED'),(SELECT count(*) FROM vrx_log.entries WHERE tenant_id=$1 AND log_id='s07-receipt-log' AND receipt_id IN ($2,$3,$4))",
             &[&tenant,&admitted.authorization_id,&runner_admission.authorization_id,&crash_admission.authorization_id],
@@ -1846,7 +2006,16 @@ mod acceptance {
             .output()
             .unwrap();
         assert!(idempotent.status.success());
-        assert!(String::from_utf8_lossy(&idempotent.stdout).contains("\"processed\":0"));
+        let after_retry=Client::connect(&migrator_dsn,NoTls).unwrap().query_one(
+            "SELECT (SELECT count(*) FROM vrx_execution.execution_receipt_outbox WHERE tenant_id=$1 AND authorization_id IN ($2,$3,$4) AND status='COMMITTED'),(SELECT count(*) FROM vrx_log.entries WHERE tenant_id=$1 AND log_id='s07-receipt-log' AND receipt_id IN ($2,$3,$4))",
+            &[&tenant,&admitted.authorization_id,&runner_admission.authorization_id,&crash_admission.authorization_id],
+        ).unwrap();
+        assert_eq!(after_retry.get::<_, i64>(0), 3);
+        assert_eq!(
+            after_retry.get::<_, i64>(1),
+            3,
+            "draining committed work again must not append another receipt"
+        );
         logd.kill().unwrap();
         logd.wait().unwrap();
         fs::remove_dir_all(receipt_dir).unwrap();
@@ -1855,6 +2024,12 @@ mod acceptance {
         fs::remove_file(recovery_config).unwrap();
         fs::remove_file(runner_socket).unwrap();
         fs::remove_file(runner_config).unwrap();
+        if cloudrun_enabled {
+            if cloudrun_socket.exists() {
+                fs::remove_file(cloudrun_socket).unwrap();
+            }
+            fs::remove_file(cloudrun_result).unwrap();
+        }
         fs::remove_dir(runner_dir).unwrap();
     }
 }
@@ -1943,3 +2118,11 @@ mod application_secret_admission_tests {
         }
     }
 }
+
+pub mod github_merge_admission;
+pub mod github_merge_configuration;
+pub mod github_merge_dispatch;
+pub mod github_merge_evidence;
+pub mod github_merge_history;
+pub mod github_merge_observation;
+pub mod github_merge_reconciliation;

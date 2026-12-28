@@ -125,6 +125,12 @@ impl ScopedSigner for ProfilePinnedSigner {
         self.current()?;
         Ok(signed)
     }
+    fn sign_v2(&self, payload: &[u8], issued: DateTime<Utc>) -> veraxiv_crypto::Result<Vec<u8>> {
+        self.current()?;
+        let signed = self.inner.sign_v2(payload, issued)?;
+        self.current()?;
+        Ok(signed)
+    }
 }
 
 #[cfg(all(test, feature = "aws-kms"))]
@@ -153,6 +159,14 @@ mod profile_reload_tests {
         fn sign(&self, raw: &[u8], now: DateTime<Utc>) -> veraxiv_crypto::Result<Vec<u8>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let result = self.signer.sign(raw, now)?;
+            if let Some((path, value)) = &self.alter {
+                fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+            }
+            Ok(result)
+        }
+        fn sign_v2(&self, raw: &[u8], now: DateTime<Utc>) -> veraxiv_crypto::Result<Vec<u8>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let result = self.signer.sign_v2(raw, now)?;
             if let Some((path, value)) = &self.alter {
                 fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
             }
@@ -243,11 +257,37 @@ mod profile_reload_tests {
         f.signer
             .sign(&veraxiv_crypto::canonicalize_value(&f.payload)?, f.now)
     }
+    fn sign_v2(f: &Fixture) -> veraxiv_crypto::Result<Vec<u8>> {
+        let payload = json!({"schema_version":"2.0","tenant_id":"tenant-profile",
+            "issuer":"profile-fixture","kind":"log-checkpoint","key_id":"profile-key",
+            "algorithm":"P256","issued_at":f.now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
+            "log_id":"profile-log-v2","tree_size":1,"root_hash":veraxiv_crypto::raw_digest(b"v2")});
+        veraxiv_crypto::signing::sign_exact_v2(
+            &f.signer,
+            &veraxiv_crypto::canonicalize_value(&payload)?,
+            f.now,
+            true,
+        )
+    }
     #[test]
     fn custody_profile_current_root_releases_actual_checked_signature() {
         let f = fixture(false);
         let signed = sign(&f).unwrap();
         veraxiv_crypto::verify_envelope(
+            &signed,
+            "log-checkpoint",
+            "tenant-profile",
+            std::slice::from_ref(f.signer.trusted_key()),
+            true,
+        )
+        .unwrap();
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    }
+    #[test]
+    fn custody_profile_current_root_releases_actual_checked_v2_signature() {
+        let f = fixture(false);
+        let signed = sign_v2(&f).unwrap();
+        veraxiv_crypto::v2::verify_envelope(
             &signed,
             "log-checkpoint",
             "tenant-profile",
@@ -295,6 +335,12 @@ mod profile_reload_tests {
         assert!(sign(&f).is_err());
         assert_eq!(f.calls.load(Ordering::SeqCst), 1);
     }
+    #[test]
+    fn custody_profile_change_during_v2_backend_discards_signature() {
+        let f = fixture(true);
+        assert!(sign_v2(&f).is_err());
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[cfg(test)]
@@ -302,39 +348,85 @@ mod tests {
     use super::*;
     #[test]
     fn approval_custody_distinct_scope_and_hosted_refusal() {
-        let seed = seed(); let now = Utc::now(); let mut key = root(now); key.kind = "approval-record".into();
-        let keys = vec![key]; let mut cfg = selection(&seed, &keys); cfg.purpose = Purpose::HumanApproval;
-        assert_eq!(cfg.signer(now).unwrap().0.trusted_key().kind, "approval-record");
-        cfg.hosted = true; assert!(cfg.signer(now).is_err());
+        let seed = seed();
+        let now = Utc::now();
+        let mut key = root(now);
+        key.kind = "approval-record".into();
+        let keys = vec![key];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::HumanApproval;
+        assert_eq!(
+            cfg.signer(now).unwrap().0.trusted_key().kind,
+            "approval-record"
+        );
+        cfg.hosted = true;
+        assert!(cfg.signer(now).is_err());
     }
     #[test]
     fn approval_custody_rejects_decision_root_reuse() {
-        let seed = seed(); let now = Utc::now(); let keys = vec![root(now)];
-        let mut cfg = selection(&seed, &keys); cfg.purpose = Purpose::HumanApproval;
+        let seed = seed();
+        let now = Utc::now();
+        let keys = vec![root(now)];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::HumanApproval;
         assert!(cfg.signer(now).is_err());
     }
     #[test]
     fn collector_custody_requires_independent_evidence_root() {
-        let seed = seed(); let now = Utc::now(); let mut cfg = selection(&seed, &[]);
-        cfg.purpose = Purpose::EvidenceCollector; assert!(cfg.signer(now).is_err());
+        let seed = seed();
+        let now = Utc::now();
+        let mut cfg = selection(&seed, &[]);
+        cfg.purpose = Purpose::EvidenceCollector;
+        assert!(cfg.signer(now).is_err());
     }
     #[test]
     fn collector_custody_rejects_policy_root() {
-        let seed = seed(); let now = Utc::now(); let keys = vec![root(now)];
-        let mut cfg = selection(&seed, &keys); cfg.purpose = Purpose::EvidenceCollector;
+        let seed = seed();
+        let now = Utc::now();
+        let keys = vec![root(now)];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::EvidenceCollector;
         assert!(cfg.signer(now).is_err());
     }
     #[test]
     fn collector_custody_matches_public_root_and_rejects_hosted_local() {
-        let seed = seed(); let now = Utc::now(); let mut key = root(now); key.kind = "evidence-record".into();
-        let keys = vec![key]; let mut cfg = selection(&seed, &keys); cfg.purpose = Purpose::EvidenceCollector;
-        assert_eq!(cfg.signer(now).unwrap().0.trusted_key().public_key, keys[0].public_key);
-        cfg.hosted = true; assert!(cfg.signer(now).is_err());
+        let seed = seed();
+        let now = Utc::now();
+        let mut key = root(now);
+        key.kind = "evidence-record".into();
+        let keys = vec![key];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::EvidenceCollector;
+        assert_eq!(
+            cfg.signer(now).unwrap().0.trusted_key().public_key,
+            keys[0].public_key
+        );
+        cfg.hosted = true;
+        assert!(cfg.signer(now).is_err());
     }
     #[test]
-    fn authorization_custody_has_distinct_root_purpose_and_hosted_seed_refusal(){let seed=seed();let now=Utc::now();let mut key=root(now);key.kind="execution-authorization".into();let keys=vec![key];let mut cfg=selection(&seed,&keys);cfg.purpose=Purpose::ExecutionAuthorization;let(signer,_)=cfg.signer(now).unwrap();assert_eq!(signer.trusted_key().kind,"execution-authorization");cfg.hosted=true;assert!(cfg.signer(now).is_err());}
+    fn authorization_custody_has_distinct_root_purpose_and_hosted_seed_refusal() {
+        let seed = seed();
+        let now = Utc::now();
+        let mut key = root(now);
+        key.kind = "execution-authorization".into();
+        let keys = vec![key];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::ExecutionAuthorization;
+        let (signer, _) = cfg.signer(now).unwrap();
+        assert_eq!(signer.trusted_key().kind, "execution-authorization");
+        cfg.hosted = true;
+        assert!(cfg.signer(now).is_err());
+    }
     #[test]
-    fn authorization_custody_cannot_reuse_policy_decision_root(){let seed=seed();let now=Utc::now();let keys=vec![root(now)];let mut cfg=selection(&seed,&keys);cfg.purpose=Purpose::ExecutionAuthorization;assert!(cfg.signer(now).is_err());}
+    fn authorization_custody_cannot_reuse_policy_decision_root() {
+        let seed = seed();
+        let now = Utc::now();
+        let keys = vec![root(now)];
+        let mut cfg = selection(&seed, &keys);
+        cfg.purpose = Purpose::ExecutionAuthorization;
+        assert!(cfg.signer(now).is_err());
+    }
     use serde_json::json;
     #[test]
     fn audit_custody_local_and_managed_configurations_have_disjoint_closed_shapes() {
@@ -516,7 +608,10 @@ impl DecisionCustody<'_> {
         if self.tenant.is_empty()
             || self.issuer.is_empty()
             || self.key_id.is_empty()
-            || (matches!(self.purpose, Purpose::SqlReviewAudit | Purpose::EvidenceCollector) && self.roots.is_empty())
+            || (matches!(
+                self.purpose,
+                Purpose::SqlReviewAudit | Purpose::EvidenceCollector
+            ) && self.roots.is_empty())
             || (self.managed_profile.is_some() && !self.seed_hex.is_empty())
             || (self.managed_profile.is_none() && (self.hosted || self.seed_hex.len() != 64))
         {

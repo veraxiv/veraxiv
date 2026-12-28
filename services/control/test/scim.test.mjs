@@ -1,9 +1,44 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createControlServer } from "../dist/server.js";
-import { localControlRuntimeConfig } from "../dist/main.js";
+import { localControlRuntimeConfig, startLocalControlRuntime } from "../dist/main.js";
 import { scimConnectorConfigFromEnvironment } from "../dist/scim-config.js";
 import { ScimProvisioningService, SCIM_PATCH_SCHEMA, SCIM_USER_SCHEMA } from "../dist/scim.js";
+import { PostgresScimDirectory } from "../dist/scim-postgres.js";
+
+test("SCIM revocation selects its reservation from locked OIDC membership state", async () => {
+  for (const [membershipRows, expected] of [[0, "USER_ONLY"], [1, "USER"]]) {
+    const order = [];
+    const client = {
+      async query(sql) {
+        if (sql.includes("FOR UPDATE OF u,p")) return { rows: [
+          { resource_id: "user-a", issuer: "issuer-a", external_id: "subject-a", status: "active" },
+        ] };
+        if (sql.startsWith("SELECT 1 FROM vrx_control.oidc_memberships") && sql.endsWith("FOR UPDATE")) {
+          order.push("lock");
+          return { rowCount: membershipRows };
+        }
+        if (sql.startsWith("UPDATE ")) order.push("write");
+        if (sql === "COMMIT") order.push("commit");
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const directory = new PostgresScimDirectory({ connect: async () => client }, (tenant, kind) => ({
+      async start() {
+        assert.equal(tenant, "tenant-a");
+        return {
+          async beforeWrite() { order.push(kind()); },
+          async stage() { order.push("stage"); },
+          async acknowledgeCommit() { order.push("ack"); },
+          close() {},
+        };
+      },
+    }));
+    assert.equal(await directory.revoke(baseConfig.connectors[0], "user-a", "request-a"), true);
+    assert.deepEqual(order, ["lock", expected, "write", "write", "write", "stage", "commit", "ack"]);
+  }
+});
 
 const token = `scim-local-${"x".repeat(40)}`;
 const baseConfig = {
@@ -60,7 +95,7 @@ test("SCIM connector configuration pins tenant, organization and issuer to serve
   assert.throws(() => scimConnectorConfigFromEnvironment({ VERAXIV_CONTROL_PUBLIC_ORIGIN: "https://control.example.test/", VERAXIV_SCIM_CONNECTORS: "not-json" }), /SCIM_CONFIGURATION_INVALID/);
 });
 
-test("SCIM runtime requires a separate PostgreSQL URL using the restricted database login", () => {
+test("SCIM runtime requires a separate PostgreSQL URL using the restricted database login", async () => {
   const env = {
     VERAXIV_CONTROL_RUNTIME_MODE: "LOCAL_SANDBOX",
     VERAXIV_CONTROL_DATABASE_URL: "postgres://vrx_control_runtime:runtime@127.0.0.1:5432/veraxiv",
@@ -73,6 +108,12 @@ test("SCIM runtime requires a separate PostgreSQL URL using the restricted datab
   assert.throws(() => localControlRuntimeConfig({ ...env, VERAXIV_SCIM_DATABASE_URL: "postgres://vrx_control_runtime:runtime@127.0.0.1:5432/veraxiv" }), /SCIM_DATABASE_URL_INVALID/);
   const configured = localControlRuntimeConfig({ ...env, VERAXIV_SCIM_DATABASE_URL: "postgres://vrx_control_scim_admin:secret@127.0.0.1:5432/veraxiv" });
   assert.equal(configured.scimDatabaseUrl, "postgres://vrx_control_scim_admin:secret@127.0.0.1:5432/veraxiv");
+  const managedEnv = { ...env, VERAXIV_SCIM_DATABASE_URL: configured.scimDatabaseUrl,
+    VERAXIV_SCIM_CONTINUITY_INSTALLATION: "local-scim" };
+  assert.equal(localControlRuntimeConfig(managedEnv).scimContinuityInstallation, "local-scim");
+  assert.throws(() => localControlRuntimeConfig({ ...managedEnv, VERAXIV_SCIM_CONTINUITY_INSTALLATION: "invalid id" }),
+    /SCIM_CONTINUITY_CONFIGURATION_INVALID/);
+  await assert.rejects(startLocalControlRuntime(managedEnv), /SCIM_CONTINUITY_WITNESS_CONFIGURATION_REQUIRED/);
 });
 
 test("SCIM endpoints reject missing or malformed bearer credentials", async () => {

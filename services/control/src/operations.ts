@@ -151,6 +151,7 @@ export interface OperationalStore {
   evidenceHeads?(tenantId:string):Promise<readonly EvidenceLogHead[]>;
   listEvidenceHistory?(tenantId:string,query:string,limit:number,filters:EvidenceSearch,position:EvidenceHistoryPosition):Promise<readonly EvidenceRecord[]>;
   listEvidence(tenantId: string, query: string, limit: number, filters?: EvidenceSearch): Promise<readonly EvidenceRecord[]>;
+  listEvidenceByReceiptIds?(tenantId:string, receiptIds:readonly string[]):Promise<readonly EvidenceRecord[]>;
   operationalMetricRows(tenantId: string): Promise<readonly OperationalMetricRow[]>;
   lifecycleMetrics?(tenantId: string, from: string, to: string): Promise<readonly LifecycleMetric[]>;
   fleetOverview?(tenantId: string, generatedAt: string, after?: string): Promise<FleetOverview>;
@@ -357,6 +358,32 @@ export class OperationalConsoleService {
   async evidence(actor: TrustedControlContext, query = "", filters: EvidenceSearch | Readonly<Record<string,unknown>> = {}) {
     authorize(actor,"console_reader");
     return this.store.listEvidence(actor.tenantId,query,25,this.evidenceSearch(query,filters));
+  }
+  /** Caller-supplied control citations are not assessments or certifications. */
+  async evidenceControlMap(actor: TrustedControlContext, control: string, receiptIds: readonly string[]) {
+    authorize(actor, "console_reader");
+    if (typeof control !== "string" || !safeId.test(control) || !Array.isArray(receiptIds) || receiptIds.length < 1 || receiptIds.length > 20)
+      throw error("INVALID_EVIDENCE_QUERY");
+    const selectors = Object.freeze(Array.from(receiptIds));
+    if (selectors.length < 1 || selectors.length > 20 || selectors.some(id => typeof id !== "string" || !safeId.test(id)) || new Set(selectors).size !== selectors.length)
+      throw error("INVALID_EVIDENCE_QUERY");
+    const tenantId = actor.tenantId;
+    const entries = [];
+    const batch = this.store.listEvidenceByReceiptIds ? await this.store.listEvidenceByReceiptIds(tenantId,selectors) : undefined;
+    if (this.store.listEvidenceByReceiptIds && (!Array.isArray(batch) || batch.length>20 || Array.from(batch).some(row=>!row || typeof row!=="object" || !selectors.includes(row.receiptId)))) throw error("EVIDENCE_UNAVAILABLE");
+    for (const id of selectors) {
+      const rows = batch !== undefined ? batch.filter(row=>row.receiptId===id) : await this.store.listEvidence(tenantId, "", 2, {receiptId:id});
+      if (!Array.isArray(rows) || rows.length > 1 || Array.from(rows).some(row => !row || typeof row!=="object" || row.receiptId !== id)) throw error("EVIDENCE_UNAVAILABLE");
+      const row = rows[0];
+      if (row && !["VERIFIED_UNDER_POLICY","INCOMPLETE","INVALID","NOT_CONFIGURED","UNAVAILABLE"].includes(row.status)) throw error("EVIDENCE_UNAVAILABLE");
+      if (!row || row.status !== "VERIFIED_UNDER_POLICY") {
+        entries.push(Object.freeze({receiptId:id, status:"GAP" as const, reason:!row ? "NOT_FOUND" : "NOT_VERIFIED"}));
+        continue;
+      }
+      if (typeof row.actionId !== "string" || !safeId.test(row.actionId) || typeof row.logId !== "string" || !safeId.test(row.logId) || typeof row.receiptDigest !== "string" || !digest.test(row.receiptDigest) || typeof row.actionDigest !== "string" || !digest.test(row.actionDigest) || !Number.isSafeInteger(row.treeSize) || row.treeSize < 1) throw error("EVIDENCE_UNAVAILABLE");
+      entries.push(Object.freeze({receiptId:id, status:"CITED" as const, actionId:row.actionId, actionDigest:row.actionDigest, receiptDigest:row.receiptDigest, logId:row.logId, treeSize:row.treeSize}));
+    }
+    return Object.freeze({tenantId, control, mappingSource:"CALLER_SUPPLIED" as const, assessment:"NOT_ASSESSED" as const, entries:Object.freeze(entries)});
   }
   async evidenceHistory(actor:TrustedControlContext,query="",filters:EvidenceSearch|Readonly<Record<string,unknown>>={},cursor?:string){
     authorize(actor,"console_reader");const search=this.evidenceSearch(query,filters);

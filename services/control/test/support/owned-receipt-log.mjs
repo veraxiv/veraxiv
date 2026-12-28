@@ -12,7 +12,17 @@ export let folder,admin;let databaseName="postgres";const children=new Set();
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function command(name,args){const result=spawnSync(join(pg,name),args,{encoding:'utf8',timeout:30000});assert.equal(result.status,0,'owned PostgreSQL setup must succeed');}
 export async function stop(child){if(!children.has(child))return;if(child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await Promise.race([new Promise(resolve=>child.once('exit',resolve)),delay(3000)]);if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await new Promise(resolve=>child.once('exit',resolve));}}children.delete(child);}
-export async function cleanup(){await Promise.all([...children].map(stop));await admin?.end();admin=undefined;if(folder){spawnSync(join(pg,'pg_ctl'),['-D',join(folder,'db'),'-m','immediate','-w','stop'],{stdio:'ignore',timeout:10000});rmSync(folder,{recursive:true,force:true});folder=undefined;}}
+export async function cleanup(run=spawnSync){await Promise.all([...children].map(stop));await admin?.end();admin=undefined;if(folder){
+ const database=join(folder,'db');
+ if(existsSync(database)){
+  const status=run(join(pg,'pg_ctl'),['-D',database,'status'],{stdio:'ignore',timeout:10000});
+  if(status.status===0){const stopped=run(join(pg,'pg_ctl'),['-D',database,'-m','immediate','-w','stop'],{stdio:'ignore',timeout:10000});
+   if(stopped.status!==0)throw Error('OWNED_POSTGRES_STOP_FAILED');
+  }else if(status.status!==3)throw Error('OWNED_POSTGRES_STATUS_UNKNOWN');
+ }
+ rmSync(folder,{recursive:true,force:true});folder=undefined;
+}}
+export async function closeAdmin(){await admin?.end();admin=undefined;}
 export async function setup(database="postgres"){databaseName=database;if(!["postgres","veraxiv_restore_s52"].includes(databaseName))throw new Error("owned fixture database only");folder=realpathSync(mkdtempSync('/tmp/vrx-s51-log-'));mkdirSync(join(folder,'socket'),{mode:0o700});try{command('initdb',['-D',join(folder,'db'),'--auth-local=trust','--auth-host=reject','--no-locale','-U','custody_task_migrator']);command('pg_ctl',['-D',join(folder,'db'),'-l',join(folder,'postgres.log'),'-o','-F -h "" -k '+join(folder,'socket')+' -p 5432','-w','start']);admin=new Pool({host:join(folder,'socket'),port:5432,database:'postgres',user:'custody_task_migrator'});if(databaseName!=='postgres'){await admin.query('CREATE DATABASE veraxiv_restore_s52');await admin.end();admin=new Pool({host:join(folder,'socket'),port:5432,database:databaseName,user:'custody_task_migrator'});}for(const file of ['enforcement/identity/migrations/001_identity.sql','enforcement/transparency-log/migrations/001_transparency_log.sql','enforcement/transparency-log/migrations/002_recovery_reader.sql'])await admin.query(readFileSync(join(repository,file),'utf8'));await admin.query("INSERT INTO vrx_identity.tenants(tenant_id) VALUES('tenant-a'),('tenant-b')");}catch(error){await cleanup();throw error;}}
 export function canonical(value){if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}';return JSON.stringify(value);}
 export const sha=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');

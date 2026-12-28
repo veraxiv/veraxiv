@@ -20,6 +20,7 @@ serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
 veraxiv-contracts = { path = "../../packages/contracts/generated/rust" }
 veraxiv-crypto = { path = "../crypto" }
+veraxiv-delegation = { path = "../delegation" }
 
 veraxiv-local-policy-signer={path="../../services/control/signer",optional=true}
 

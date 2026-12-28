@@ -3,7 +3,8 @@
 use crate::{
     Error, Result,
     human_admin::VerifiedHuman,
-    store::{identity_administrator, trusted_now},
+    continuity_transaction as journal,
+    store::{identity_administrator, operation_seconds, fence_operation},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use hmac::{Hmac, Mac};
@@ -137,12 +138,14 @@ pub(crate) fn change(
     p256: bool,
     roles: &[TrustedKey],
     role_p256: bool,
+    clock: Option<std::sync::Arc<veraxiv_continuity_client::ManagedOperation>>,
+    journal_owner: Option<journal::Owner>,
 ) -> Result<Value> {
     let raw = veraxiv_crypto::canonicalize_value(body).map_err(|_| Error::Json)?;
     let request =
         veraxiv_crypto::approval_channel_binding::parse_request(&raw).map_err(|_| Error::Claims)?;
     if proof.operation != "change-channel-reviewer"
-        || proof.valid_until <= trusted_now()?
+        || proof.valid_until <= operation_seconds(&clock)?
         || proof.request_digest != request.digest().map_err(|_| Error::Claims)?
         || !tenants.contains(&request.tenant_id)
         || signer.trusted_key().tenant_id != request.tenant_id
@@ -162,6 +165,7 @@ pub(crate) fn change(
         .map(|b| format!("{b:02x}"))
         .collect();
     let mut tx = client.transaction().map_err(|_| Error::Storage)?;
+    let capture = journal::capture(journal_owner, &mut tx)?;
     tx.batch_execute("SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='5s'")
         .map_err(|_| Error::Storage)?;
     tx.query_one(
@@ -190,9 +194,10 @@ pub(crate) fn change(
     if let Some(expiry) = expiry {
         proof.valid_until = proof.valid_until.min(expiry);
     }
-    if trusted_now()? >= proof.valid_until {
+    if operation_seconds(&clock)? >= proof.valid_until {
         return Err(Error::Unauthorized);
     }
+    fence_operation(&clock, proof.valid_until)?;
     let prior: Option<String> = tx
         .query_one(
             "SELECT vrx_control.prior_channel_reviewer_change($1,$2,$3,$4)::text",
@@ -215,10 +220,15 @@ pub(crate) fn change(
         {
             return Err(Error::Trust);
         }
-        if trusted_now()? >= proof.valid_until {
+        if operation_seconds(&clock)? >= proof.valid_until {
+            return Err(Error::Unauthorized);
+        }
+        let prepared = journal::prepare(capture, &mut tx)?;
+        if operation_seconds(&clock)? >= proof.valid_until {
             return Err(Error::Unauthorized);
         }
         tx.commit().map_err(|_| Error::Storage)?;
+        journal::acknowledge(prepared)?;
         return Ok(value);
     }
     let encoded: String = tx
@@ -250,7 +260,7 @@ pub(crate) fn change(
             return Err(Error::Forbidden);
         }
     }
-    let now = trusted_now()?;
+    let now = operation_seconds(&clock)?;
     if now >= proof.valid_until {
         return Err(Error::Unauthorized);
     }
@@ -298,10 +308,17 @@ pub(crate) fn change(
     if checked.request_digest != payload.request_digest || checked.event_id != payload.event_id {
         return Err(Error::Trust);
     }
-    if trusted_now()? >= proof.valid_until {
+    if operation_seconds(&clock)? >= proof.valid_until {
+        return Err(Error::Unauthorized);
+    }
+    let prepared = capture
+        .map(|capture| capture.prepare_with_required_changes(&mut tx, true))
+        .transpose()?;
+    if operation_seconds(&clock)? >= proof.valid_until {
         return Err(Error::Unauthorized);
     }
     tx.commit().map_err(|_| Error::Storage)?;
+    journal::acknowledge(prepared)?;
     Ok(value)
 }
 
@@ -311,7 +328,7 @@ mod tests {
     use veraxiv_crypto::Algorithm;
 
     fn fixture() -> (Value, ChangeRequest, TrustedKey) {
-        let now = instant(trusted_now().unwrap()).unwrap();
+        let now = instant(crate::store::trusted_now().unwrap()).unwrap();
         let key = TrustedKey {
             tenant_id: "tenant-a".into(),
             issuer: "identity-a".into(),

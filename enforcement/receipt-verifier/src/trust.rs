@@ -9,6 +9,7 @@ pub struct Trust {
     pub p256_enabled: bool,
     pub require_transparency: bool,
     pub keys: Vec<TrustedKey>,
+    pub observer_keys: Vec<TrustedKey>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +18,8 @@ struct Config {
     p256_enabled: bool,
     require_transparency: bool,
     keys: Vec<Key>,
+    #[serde(default)]
+    observer_keys: Vec<Key>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,19 +36,17 @@ struct Key {
     invalid_from: Option<DateTime<Utc>>,
     entire_history_invalid: bool,
 }
-pub fn parse(raw: &[u8]) -> Result<Trust, &'static str> {
-    let value = veraxiv_crypto::parse(raw).map_err(|_| "invalid_trust_config")?;
-    let config: Config = serde_json::from_value(value).map_err(|_| "invalid_trust_config")?;
-    if config.tenant_id.is_empty() || config.keys.is_empty() || config.keys.len() > 256 {
+fn parse_keys(entries: Vec<Key>, tenant: &str) -> Result<Vec<TrustedKey>, &'static str> {
+    if entries.len() > 256 {
         return Err("invalid_trust_config");
     }
-    let mut keys = Vec::with_capacity(config.keys.len());
-    for e in config.keys {
+    let mut keys = Vec::with_capacity(entries.len());
+    for e in entries {
         let public_key = URL_SAFE_NO_PAD
             .decode(&e.public_key)
             .map_err(|_| "invalid_trust_config")?;
         if URL_SAFE_NO_PAD.encode(&public_key) != e.public_key
-            || e.tenant_id != config.tenant_id
+            || e.tenant_id != tenant
             || e.not_before >= e.not_after
         {
             return Err("invalid_trust_config");
@@ -65,10 +66,27 @@ pub fn parse(raw: &[u8]) -> Result<Trust, &'static str> {
         });
     }
     veraxiv_crypto::validate_history(&keys).map_err(|_| "invalid_trust_config")?;
+    Ok(keys)
+}
+pub fn parse(raw: &[u8]) -> Result<Trust, &'static str> {
+    let value = veraxiv_crypto::parse(raw).map_err(|_| "invalid_trust_config")?;
+    let config: Config = serde_json::from_value(value).map_err(|_| "invalid_trust_config")?;
+    if config.tenant_id.is_empty() || config.keys.is_empty() {
+        return Err("invalid_trust_config");
+    }
+    let keys = parse_keys(config.keys, &config.tenant_id)?;
+    let observer_keys = parse_keys(config.observer_keys, &config.tenant_id)?;
+    if observer_keys
+        .iter()
+        .any(|k| k.kind != "operation-observation")
+    {
+        return Err("invalid_trust_config");
+    }
     Ok(Trust {
         tenant_id: config.tenant_id,
         p256_enabled: config.p256_enabled,
         require_transparency: config.require_transparency,
         keys,
+        observer_keys,
     })
 }

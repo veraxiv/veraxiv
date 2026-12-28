@@ -169,35 +169,70 @@ pub fn connect_verified(path: &str, owner: u32, group: Option<u32>) -> io::Resul
         let length = std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
         address.sun_len = u8::try_from(length).map_err(|_| io::ErrorKind::InvalidInput)?;
         address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-        for (index, byte) in bytes.iter().enumerate() { address.sun_path[index] = *byte as libc::c_char; }
+        for (index, byte) in bytes.iter().enumerate() {
+            address.sun_path[index] = *byte as libc::c_char;
+        }
         let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-        if raw < 0 { return Err(io::Error::last_os_error()); }
+        if raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
         // BSD sockets lack the Linux atomic socket flags. Set both immediately
         // on the owned descriptor, before connection or any assertion bytes.
-        if unsafe { libc::fcntl(fd.as_raw_fd(),libc::F_SETFD,libc::FD_CLOEXEC) } < 0
-            || unsafe { libc::fcntl(fd.as_raw_fd(),libc::F_SETFL,libc::O_NONBLOCK) } < 0 {
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0
+            || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0
+        {
             return Err(io::Error::last_os_error());
         }
-        if unsafe { libc::connect(fd.as_raw_fd(),(&address as *const libc::sockaddr_un).cast(),length as libc::socklen_t) } != 0 {
-            let error=io::Error::last_os_error();
-            if error.raw_os_error()!=Some(libc::EINPROGRESS) { return Err(error); }
-            let mut poll=libc::pollfd { fd:fd.as_raw_fd(),events:libc::POLLOUT,revents:0 };
-            if unsafe { libc::poll(&mut poll,1,3000) }!=1 { return Err(io::ErrorKind::TimedOut.into()); }
-            let mut error:libc::c_int=0;
-            let mut size=std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-            if unsafe { libc::getsockopt(fd.as_raw_fd(),libc::SOL_SOCKET,libc::SO_ERROR,(&mut error as *mut libc::c_int).cast(),&mut size) }!=0 {
+        if unsafe {
+            libc::connect(
+                fd.as_raw_fd(),
+                (&address as *const libc::sockaddr_un).cast(),
+                length as libc::socklen_t,
+            )
+        } != 0
+        {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EINPROGRESS) {
+                return Err(error);
+            }
+            let mut poll = libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut poll, 1, 3000) } != 1 {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let mut error: libc::c_int = 0;
+            let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            if unsafe {
+                libc::getsockopt(
+                    fd.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_ERROR,
+                    (&mut error as *mut libc::c_int).cast(),
+                    &mut size,
+                )
+            } != 0
+            {
                 return Err(io::Error::last_os_error());
             }
-            if size as usize!=std::mem::size_of::<libc::c_int>() { return Err(io::ErrorKind::InvalidData.into()); }
-            if error!=0 { return Err(io::Error::from_raw_os_error(error)); }
+            if size as usize != std::mem::size_of::<libc::c_int>() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if error != 0 {
+                return Err(io::Error::from_raw_os_error(error));
+            }
         }
-        let stream=unsafe { UnixStream::from_raw_fd(fd.into_raw_fd()) };
+        let stream = unsafe { UnixStream::from_raw_fd(fd.into_raw_fd()) };
         stream.set_nonblocking(false)?;
-        if peer_uid(&stream)?!=owner { return Err(io::ErrorKind::PermissionDenied.into()); }
+        if peer_uid(&stream)? != owner {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         Ok(stream)
     }
-    #[cfg(not(any(target_os = "linux",target_os = "macos",target_os = "freebsd")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]
     Err(io::ErrorKind::Unsupported.into())
 }
 

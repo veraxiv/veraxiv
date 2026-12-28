@@ -56,6 +56,7 @@ function membershipResolver() {
   const calls = [];
   return {
     calls,
+    available: async () => [Object.freeze({tenantId:"tenant-db",principalId:"person-db",roles:new Set(["console_reader"])})],
     resolve: async (...args) => {
       calls.push(args);
       return Object.freeze({ tenantId: "tenant-db", principalId: "person-db", roles: new Set(["console_reader"]) });
@@ -185,11 +186,11 @@ test("public login-method discovery is exact-origin and reports only configured 
   assert.equal(await auth.handlePublic(request("/auth/login-methods", { origin: config.webOrigin }), response), true);
   assert.equal(response.status, 200);
   assert.equal(response.headers["access-control-allow-origin"], config.webOrigin);
-  assert.deepEqual(JSON.parse(response.body), {oidc:true,saml:true,saml_providers:[],approval_step_up:false,registry_step_up:false,organization_retirement_step_up:false,access_role_step_up:false,runtime_configuration_step_up:false,membership_invitation_step_up:false,console_ownership_step_up:false,billing_account_step_up:false,billing_portal_step_up:false,billing_checkout_binding_step_up:false,billing_checkout_step_up:false,billing_checkout_inspection_step_up:false,billing_checkout_resolution_step_up:false,workspace_provisioning:false});
+  assert.deepEqual(JSON.parse(response.body), {sql_review_step_up:false,oidc:true,saml:true,saml_providers:[],approval_step_up:false,registry_step_up:false,organization_retirement_step_up:false,access_role_step_up:false,runtime_configuration_step_up:false,membership_invitation_step_up:false,console_ownership_step_up:false,billing_account_step_up:false,billing_portal_step_up:false,billing_checkout_binding_step_up:false,billing_checkout_step_up:false,billing_checkout_inspection_step_up:false,billing_checkout_resolution_step_up:false,workspace_provisioning:false});
   const disabled = new OidcBrowserAuthenticator(config, membershipResolver(), keySet);
   const disabledResponse = responseRecorder();
   await disabled.handlePublic(request("/auth/login-methods"), disabledResponse);
-  assert.deepEqual(JSON.parse(disabledResponse.body), {oidc:true,saml:false,saml_providers:[],approval_step_up:false,registry_step_up:false,organization_retirement_step_up:false,access_role_step_up:false,runtime_configuration_step_up:false,membership_invitation_step_up:false,console_ownership_step_up:false,billing_account_step_up:false,billing_portal_step_up:false,billing_checkout_binding_step_up:false,billing_checkout_step_up:false,billing_checkout_inspection_step_up:false,billing_checkout_resolution_step_up:false,workspace_provisioning:false});
+  assert.deepEqual(JSON.parse(disabledResponse.body), {sql_review_step_up:false,oidc:true,saml:false,saml_providers:[],approval_step_up:false,registry_step_up:false,organization_retirement_step_up:false,access_role_step_up:false,runtime_configuration_step_up:false,membership_invitation_step_up:false,console_ownership_step_up:false,billing_account_step_up:false,billing_portal_step_up:false,billing_checkout_binding_step_up:false,billing_checkout_step_up:false,billing_checkout_inspection_step_up:false,billing_checkout_resolution_step_up:false,workspace_provisioning:false});
 });
 
 test("logout is same-origin, expires the HttpOnly cookie and invalidates the server session", async () => {

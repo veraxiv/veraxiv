@@ -7,7 +7,7 @@ import {rejectDuplicateJsonKeys} from "./strict-json.js";
 import type {ConsoleRootVerifier} from "./console-access-verification.js";
 
 export const assignableConsoleRoles=Object.freeze(["policy_author","policy_reviewer","policy_publisher","policy_operator",
- "console_reader","incident_responder","operational_ingestor","privacy_admin","identity_admin"]);
+ "console_reader","incident_responder","operational_ingestor","privacy_admin","identity_admin","billing_admin"]);
 const id=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export type ConsoleAccessOperation="grant-role"|"revoke-role";

@@ -1457,6 +1457,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "veraxiv-continuity-client"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "libc",
+ "serde",
+ "serde_json",
+ "veraxiv-crypto",
+]
+
+[[package]]
 name = "veraxiv-contracts"
 version = "0.1.0"
 dependencies = [
@@ -1518,6 +1529,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "veraxiv-continuity-client",
  "veraxiv-contracts",
  "veraxiv-crypto",
 ]

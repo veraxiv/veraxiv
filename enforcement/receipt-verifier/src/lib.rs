@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use veraxiv_crypto::{TrustedKey, object_digest, parse, raw_digest, verify_envelope};
 
 const MAX_BUNDLE_BYTES: usize = 1_048_576;
+pub mod generic_observation;
+pub mod github_merge_history;
 pub mod trust;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,24 +135,36 @@ pub fn verify_bundle(
     };
     let mut diagnostics = Vec::new();
     let mut signal_evidence_failed = false;
-    let decision_missing=bundle.get("decision").is_none();
-    let mut decision_evidence_mismatch=false;
-    if let Some(decision)=bundle.get("decision") {
-        let bytes=veraxiv_crypto::canonicalize_value(decision).map_err(|_| Error::Bundle)?;
-        let payload=decision.get("payload").ok_or(Error::Bundle)?;
-        if verify_envelope(&bytes,"policy-decision",options.tenant_id,keys,options.p256_enabled).is_err()
-            || raw_digest(&bytes)!=get_text(receipt_payload,"decision_digest")
-            || get_text(payload,"decision_id")!=get_text(receipt_payload,"decision_id")
-            || get_text(payload,"action_id")!=get_text(receipt_payload,"action_id")
-            || get_text(payload,"action_digest")!=get_text(receipt_payload,"action_digest")
-            || get_text(payload,"principal_id")!=get_text(receipt_payload,"principal_id")
-            || get_text(payload,"policy_bundle_digest")!=get_text(receipt_payload,"policy_bundle_digest")
-            || get_text(payload,"outcome")!="ALLOW" {
-            checks.signature=Check::Fail;
+    let decision_missing = bundle.get("decision").is_none();
+    let mut decision_evidence_mismatch = false;
+    if let Some(decision) = bundle.get("decision") {
+        let bytes = veraxiv_crypto::canonicalize_value(decision).map_err(|_| Error::Bundle)?;
+        let payload = decision.get("payload").ok_or(Error::Bundle)?;
+        if verify_envelope(
+            &bytes,
+            "policy-decision",
+            options.tenant_id,
+            keys,
+            options.p256_enabled,
+        )
+        .is_err()
+            || raw_digest(&bytes) != get_text(receipt_payload, "decision_digest")
+            || get_text(payload, "decision_id") != get_text(receipt_payload, "decision_id")
+            || get_text(payload, "action_id") != get_text(receipt_payload, "action_id")
+            || get_text(payload, "action_digest") != get_text(receipt_payload, "action_digest")
+            || get_text(payload, "principal_id") != get_text(receipt_payload, "principal_id")
+            || get_text(payload, "policy_bundle_digest")
+                != get_text(receipt_payload, "policy_bundle_digest")
+            || get_text(payload, "outcome") != "ALLOW"
+        {
+            checks.signature = Check::Fail;
             diagnostics.push("DECISION-SIGNATURE-OR-BINDING-INVALID".into());
         }
-        decision_evidence_mismatch=get_text(payload,"evidence_root")!=get_text(receipt_payload,"evidence_root");
-    } else { diagnostics.push("DECISION-DISCLOSURE-MISSING".into()); }
+        decision_evidence_mismatch =
+            get_text(payload, "evidence_root") != get_text(receipt_payload, "evidence_root");
+    } else {
+        diagnostics.push("DECISION-DISCLOSURE-MISSING".into());
+    }
     let receipt_digest = get_text(receipt_payload, "action_digest");
     if let Some(action) = bundle.get("action") {
         let action_tenant = get_text(action, "tenant_id");
@@ -241,7 +255,8 @@ pub fn verify_bundle(
                     all_signatures_valid = false;
                 }
             }
-            let root = veraxiv_crypto::evidence_envelope_root(records).map_err(|_| Error::Bundle)?;
+            let root =
+                veraxiv_crypto::evidence_envelope_root(records).map_err(|_| Error::Bundle)?;
             checks.evidence_root =
                 if all_signatures_valid && root == get_text(receipt_payload, "evidence_root") {
                     Check::Pass
@@ -254,7 +269,9 @@ pub fn verify_bundle(
         }
         None => checks.evidence_root = Check::Unavailable,
     }
-    if decision_evidence_mismatch { checks.evidence_root=Check::Fail; }
+    if decision_evidence_mismatch {
+        checks.evidence_root = Check::Fail;
+    }
     match (bundle.get("inclusion"), bundle.get("checkpoint")) {
         (Some(proof), Some(checkpoint_env)) => {
             let checkpoint_payload = checkpoint_env.get("payload").ok_or(Error::Bundle)?;
@@ -310,11 +327,20 @@ pub fn verify_bundle(
     {
         diagnostics.push("DISCLOSURE-INCOMPLETE".into());
     }
-    let approval_disclosure = verify_authority_references(&bundle, receipt_payload, keys, options, true);
-    let delegation_disclosure = verify_authority_references(&bundle, receipt_payload, keys, options, false);
-    for (label, check) in [("APPROVAL",approval_disclosure),("DELEGATION",delegation_disclosure)] {
-        if check == Check::Fail { diagnostics.push(format!("{label}-DISCLOSURE-INVALID")); }
-        if check == Check::Unavailable { diagnostics.push(format!("{label}-DISCLOSURE-INCOMPLETE")); }
+    let approval_disclosure =
+        verify_authority_references(&bundle, receipt_payload, keys, options, true);
+    let delegation_disclosure =
+        verify_authority_references(&bundle, receipt_payload, keys, options, false);
+    for (label, check) in [
+        ("APPROVAL", approval_disclosure),
+        ("DELEGATION", delegation_disclosure),
+    ] {
+        if check == Check::Fail {
+            diagnostics.push(format!("{label}-DISCLOSURE-INVALID"));
+        }
+        if check == Check::Unavailable {
+            diagnostics.push(format!("{label}-DISCLOSURE-INCOMPLETE"));
+        }
     }
     let failed = [
         &checks.action_digest,
@@ -327,15 +353,20 @@ pub fn verify_bundle(
         &checks.signals.unwrap_or(Check::NotRequired),
     ]
     .contains(&&Check::Fail)
-        || signal_evidence_failed || approval_disclosure == Check::Fail || delegation_disclosure == Check::Fail;
-    let incomplete = decision_missing || approval_disclosure == Check::Unavailable || delegation_disclosure == Check::Unavailable || [
-        &checks.action_digest,
-        &checks.evidence_root,
-        &checks.policy_digest,
-        &checks.transparency,
-        &checks.signals.unwrap_or(Check::NotRequired),
-    ]
-    .contains(&&Check::Unavailable);
+        || signal_evidence_failed
+        || approval_disclosure == Check::Fail
+        || delegation_disclosure == Check::Fail;
+    let incomplete = decision_missing
+        || approval_disclosure == Check::Unavailable
+        || delegation_disclosure == Check::Unavailable
+        || [
+            &checks.action_digest,
+            &checks.evidence_root,
+            &checks.policy_digest,
+            &checks.transparency,
+            &checks.signals.unwrap_or(Check::NotRequired),
+        ]
+        .contains(&&Check::Unavailable);
     let status = if failed {
         "INVALID"
     } else if incomplete {
@@ -375,91 +406,223 @@ pub fn verify_bundle(
 /// revocation and quota state remain attestations of the trusted receipt issuer;
 /// signatures and these bindings do not establish current execution authority.
 fn verify_authority_references(
-    bundle: &Value, receipt: &Value, keys: &[TrustedKey], options: Options<'_>, approval: bool,
+    bundle: &Value,
+    receipt: &Value,
+    keys: &[TrustedKey],
+    options: Options<'_>,
+    approval: bool,
 ) -> Check {
     let (reference_field, disclosure_field, kind, id_field) = if approval {
-        ("approval_refs", "approvals", "approval-record", "approval_id")
-    } else { ("delegation_refs", "delegations", "delegation-grant", "grant_id") };
-    let Some(references) = receipt[reference_field].as_array() else { return Check::Fail };
+        (
+            "approval_refs",
+            "approvals",
+            "approval-record",
+            "approval_id",
+        )
+    } else {
+        (
+            "delegation_refs",
+            "delegations",
+            "delegation-grant",
+            "grant_id",
+        )
+    };
+    let Some(references) = receipt[reference_field].as_array() else {
+        return Check::Fail;
+    };
     if references.is_empty() {
-        if bundle[disclosure_field].as_array().is_some_and(|objects| !objects.is_empty()) { return Check::Fail; }
-        if approval && (bundle.pointer("/decision/payload/risk_tier").is_some_and(|tier| tier == "R4")
-            || bundle.pointer("/policy/payload/required_approvals").and_then(Value::as_array).is_some_and(|roles| !roles.is_empty())) {
+        if bundle[disclosure_field]
+            .as_array()
+            .is_some_and(|objects| !objects.is_empty())
+        {
+            return Check::Fail;
+        }
+        if approval
+            && (bundle
+                .pointer("/decision/payload/risk_tier")
+                .is_some_and(|tier| tier == "R4")
+                || bundle
+                    .pointer("/policy/payload/required_approvals")
+                    .and_then(Value::as_array)
+                    .is_some_and(|roles| !roles.is_empty()))
+        {
             return Check::Fail;
         }
         return Check::NotRequired;
     }
-    let Some(objects) = bundle[disclosure_field].as_array() else { return Check::Unavailable };
-    if objects.len() < references.len() { return Check::Unavailable; }
-    if objects.len() != references.len() { return Check::Fail; }
-    let Some(decision_time) = bundle.pointer("/decision/payload/issued_at").and_then(Value::as_str)
-        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) else { return Check::Unavailable };
+    let Some(objects) = bundle[disclosure_field].as_array() else {
+        return Check::Unavailable;
+    };
+    if objects.len() < references.len() {
+        return Check::Unavailable;
+    }
+    if objects.len() != references.len() {
+        return Check::Fail;
+    }
+    let Some(decision_time) = bundle
+        .pointer("/decision/payload/issued_at")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+    else {
+        return Check::Unavailable;
+    };
     let mut seen = HashSet::new();
     let mut context: Option<&str> = None;
     for reference in references {
-        let id = get_text(reference,"id");
-        if id.is_empty() || !seen.insert(id) { return Check::Fail; }
-        let Some(envelope) = objects.iter().find(|object| get_text(&object["payload"],id_field) == id) else { return Check::Fail };
+        let id = get_text(reference, "id");
+        if id.is_empty() || !seen.insert(id) {
+            return Check::Fail;
+        }
+        let Some(envelope) = objects
+            .iter()
+            .find(|object| get_text(&object["payload"], id_field) == id)
+        else {
+            return Check::Fail;
+        };
         let payload = &envelope["payload"];
-        let Ok(bytes) = veraxiv_crypto::canonicalize_value(envelope) else { return Check::Fail };
-        if verify_envelope(&bytes,kind,options.tenant_id,keys,options.p256_enabled).is_err() { return Check::Fail; }
-        let digest = if approval { raw_digest(&bytes) } else {
-            let Ok(bytes) = veraxiv_crypto::canonicalize_value(payload) else { return Check::Fail };
-            let Ok(digest) = object_digest(kind,&bytes) else { return Check::Fail };
+        let Ok(bytes) = veraxiv_crypto::canonicalize_value(envelope) else {
+            return Check::Fail;
+        };
+        if verify_envelope(&bytes, kind, options.tenant_id, keys, options.p256_enabled).is_err() {
+            return Check::Fail;
+        }
+        let digest = if approval {
+            raw_digest(&bytes)
+        } else {
+            let Ok(bytes) = veraxiv_crypto::canonicalize_value(payload) else {
+                return Check::Fail;
+            };
+            let Ok(digest) = object_digest(kind, &bytes) else {
+                return Check::Fail;
+            };
             digest
         };
-        if digest != get_text(reference,"digest") { return Check::Fail; }
-        let Some(issued) = chrono::DateTime::parse_from_rfc3339(get_text(payload,"issued_at")).ok() else { return Check::Fail };
-        let Some(expires) = chrono::DateTime::parse_from_rfc3339(get_text(payload,"expires_at")).ok() else { return Check::Fail };
-        if issued > decision_time || expires <= decision_time { return Check::Fail; }
+        if digest != get_text(reference, "digest") {
+            return Check::Fail;
+        }
+        let Some(issued) =
+            chrono::DateTime::parse_from_rfc3339(get_text(payload, "issued_at")).ok()
+        else {
+            return Check::Fail;
+        };
+        let Some(expires) =
+            chrono::DateTime::parse_from_rfc3339(get_text(payload, "expires_at")).ok()
+        else {
+            return Check::Fail;
+        };
+        if issued > decision_time || expires <= decision_time {
+            return Check::Fail;
+        }
         if approval {
-            let current_context = get_text(payload,"decision_context_digest");
-            if get_text(payload,"action_id") != get_text(receipt,"action_id")
-                || get_text(payload,"action_digest") != get_text(receipt,"action_digest")
-                || get_text(payload,"reviewer_principal_id") == get_text(receipt,"principal_id")
-                || get_text(payload,"disposition") != "APPROVED" || current_context.is_empty()
+            let current_context = get_text(payload, "decision_context_digest");
+            if get_text(payload, "action_id") != get_text(receipt, "action_id")
+                || get_text(payload, "action_digest") != get_text(receipt, "action_digest")
+                || get_text(payload, "reviewer_principal_id") == get_text(receipt, "principal_id")
+                || get_text(payload, "disposition") != "APPROVED"
+                || current_context.is_empty()
                 || context.is_some_and(|previous| previous != current_context)
-            { return Check::Fail; }
+            {
+                return Check::Fail;
+            }
             context = Some(current_context);
         } else {
-            let Some(not_before) = chrono::DateTime::parse_from_rfc3339(get_text(payload,"not_before")).ok() else { return Check::Fail };
-            if not_before > decision_time { return Check::Fail; }
+            let Some(not_before) =
+                chrono::DateTime::parse_from_rfc3339(get_text(payload, "not_before")).ok()
+            else {
+                return Check::Fail;
+            };
+            if not_before > decision_time {
+                return Check::Fail;
+            }
             if payload["ancestry"]["type"] == "parent" {
                 let parent = &payload["ancestry"]["grant"];
-                if !references.iter().any(|reference| reference == parent) { return Check::Fail; }
+                if !references.iter().any(|reference| reference == parent) {
+                    return Check::Fail;
+                }
             }
         }
     }
     if approval {
-        let Some(roles) = bundle.pointer("/policy/payload/required_approvals").and_then(Value::as_array) else { return Check::Unavailable };
+        let Some(roles) = bundle
+            .pointer("/policy/payload/required_approvals")
+            .and_then(Value::as_array)
+        else {
+            return Check::Unavailable;
+        };
         let mut reviewers = HashSet::new();
-        if objects.iter().any(|object| !reviewers.insert(get_text(&object["payload"],"reviewer_principal_id"))) { return Check::Fail; }
-        let candidates: Vec<Vec<usize>> = roles.iter().map(|role| objects.iter().enumerate()
-            .filter(|(_,object)| object["payload"]["roles"].as_array().is_some_and(|roles| roles.contains(role)))
-            .map(|(index,_)| index).collect()).collect();
+        if objects
+            .iter()
+            .any(|object| !reviewers.insert(get_text(&object["payload"], "reviewer_principal_id")))
+        {
+            return Check::Fail;
+        }
+        let candidates: Vec<Vec<usize>> = roles
+            .iter()
+            .map(|role| {
+                objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, object)| {
+                        object["payload"]["roles"]
+                            .as_array()
+                            .is_some_and(|roles| roles.contains(role))
+                    })
+                    .map(|(index, _)| index)
+                    .collect()
+            })
+            .collect();
         let mut assigned = vec![None; objects.len()];
         let mut budget = 1_000_000usize;
         for role in 0..candidates.len() {
-            if !assign_approval_role(role,&candidates,&mut assigned,&mut vec![false;objects.len()],&mut budget) { return Check::Fail; }
+            if !assign_approval_role(
+                role,
+                &candidates,
+                &mut assigned,
+                &mut vec![false; objects.len()],
+                &mut budget,
+            ) {
+                return Check::Fail;
+            }
         }
     } else {
-        let Some(action_chain) = bundle.pointer("/action/delegation_chain").and_then(Value::as_array) else { return Check::Unavailable };
-        if action_chain != references { return Check::Fail; }
-        if !objects.iter().any(|object| get_text(&object["payload"],"subject_principal_id") == get_text(receipt,"principal_id")) { return Check::Fail; }
+        let Some(action_chain) = bundle
+            .pointer("/action/delegation_chain")
+            .and_then(Value::as_array)
+        else {
+            return Check::Unavailable;
+        };
+        if action_chain != references {
+            return Check::Fail;
+        }
+        if !objects.iter().any(|object| {
+            get_text(&object["payload"], "subject_principal_id")
+                == get_text(receipt, "principal_id")
+        }) {
+            return Check::Fail;
+        }
     }
     Check::Pass
 }
 
 fn assign_approval_role(
-    role: usize, candidates: &[Vec<usize>], assigned: &mut [Option<usize>],
-    visited: &mut [bool], budget: &mut usize,
+    role: usize,
+    candidates: &[Vec<usize>],
+    assigned: &mut [Option<usize>],
+    visited: &mut [bool],
+    budget: &mut usize,
 ) -> bool {
     for &reviewer in &candidates[role] {
-        if *budget == 0 { return false; }
+        if *budget == 0 {
+            return false;
+        }
         *budget -= 1;
-        if visited[reviewer] { continue; }
+        if visited[reviewer] {
+            continue;
+        }
         visited[reviewer] = true;
-        if assigned[reviewer].is_none_or(|previous| assign_approval_role(previous,candidates,assigned,visited,budget)) {
+        if assigned[reviewer].is_none_or(|previous| {
+            assign_approval_role(previous, candidates, assigned, visited, budget)
+        }) {
             assigned[reviewer] = Some(role);
             return true;
         }
@@ -787,10 +950,15 @@ mod tests {
             .unwrap_or_else(|error| panic!("sign {} failed: {error:?}", get_text(&value, "kind")));
         parse(&signed).unwrap()
     }
-    fn receipt_payload(action_digest: &str, policy_digest: &str, evidence_root: &str) -> Value {
+    fn receipt_payload(
+        action_digest: &str,
+        policy_digest: &str,
+        evidence_root: &str,
+        decision_digest: &str,
+    ) -> Value {
         serde_json::json!({
             "schema_version":"1.0","kind":"execution-receipt","tenant_id":"tenant-a","issuer":"issuer-a","key_id":"receipt-key","algorithm":"Ed25519","issued_at":"2026-10-01T00:00:00.000Z",
-            "receipt_id":"receipt-1","action_id":"action-1","action_digest":action_digest,"decision_id":"decision-1","decision_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","principal_id":"principal-1","delegation_digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","policy_bundle_digest":policy_digest,"evidence_root":evidence_root,
+            "receipt_id":"receipt-1","action_id":"action-1","action_digest":action_digest,"decision_id":"decision-1","decision_digest":decision_digest,"principal_id":"principal-1","delegation_digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","policy_bundle_digest":policy_digest,"evidence_root":evidence_root,
             "adapter_id":"adapter.local","adapter_version":"1.0.0","actual_capability":"L4","assurance":"MANAGED_EXECUTION_WITH_RECONCILIATION","execution_status":"EXECUTED","reconciliation_status":"VERIFIED","approval_refs":[],"delegation_refs":[],"reason_codes":[]
             ,"post_state":{"id":"state-1","digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}
         })
@@ -814,18 +982,40 @@ mod tests {
             &veraxiv_crypto::canonicalize_value(&policy_payload).unwrap(),
         )
         .unwrap();
+        let (decision_signer, decision_key) = signer("policy-decision", "decision-key", [4; 32]);
+        let decision_env = sign(
+            &decision_signer,
+            serde_json::json!({
+                "schema_version":"1.0","kind":"policy-decision","tenant_id":"tenant-a",
+                "issuer":"issuer-a","key_id":"decision-key","algorithm":"Ed25519",
+                "issued_at":"2026-10-01T00:00:00.000Z","decision_id":"decision-1",
+                "action_id":"action-1","action_digest":action_digest,"principal_id":"principal-1",
+                "policy_bundle_digest":policy_digest,"activation_generation":1,
+                "delegation_state_digest":format!("sha256:{}","b".repeat(64)),"delegation_generation":1,
+                "evidence_root":raw_digest(b""),"signal_refs":[],"outcome":"ALLOW","reason_codes":[],
+                "matched_rules":["fixture"],"required_obligations":[],"risk_tier":"R1",
+                "expires_at":"2026-10-01T00:00:10.000Z","nonce":URL_SAFE_NO_PAD.encode([7u8;32])
+            }),
+        );
+        let decision_digest =
+            raw_digest(&veraxiv_crypto::canonicalize_value(&decision_env).unwrap());
         let receipt_env = sign(
             &receipt_signer,
-            receipt_payload(&action_digest, &policy_digest, &raw_digest(b"")),
+            receipt_payload(
+                &action_digest,
+                &policy_digest,
+                &raw_digest(b""),
+                &decision_digest,
+            ),
         );
         let mut receipt = receipt_env.clone();
         if corrupt_sig {
             receipt["signature"] = Value::String(URL_SAFE_NO_PAD.encode([9; 64]));
         }
         let policy_env = sign(&policy_signer, policy_payload);
-        let mut trust = vec![receipt_key, policy_key];
+        let mut trust = vec![receipt_key, policy_key, decision_key];
         trust.extend_from_slice(keys);
-        let mut body = serde_json::json!({"schema_version":"1.0","receipt":receipt,"action":action,"policy":policy_env,"evidence":[]});
+        let mut body = serde_json::json!({"schema_version":"1.0","receipt":receipt,"action":action,"decision":decision_env,"policy":policy_env,"evidence":[]});
         if include_proofs {
             let leaf = veraxiv_crypto::canonicalize_value(&receipt_env).unwrap();
             let root = format!("sha256:{}", hex(&hash_leaf(&leaf)));
@@ -916,8 +1106,7 @@ mod tests {
         });
         let attestation_digest =
             raw_digest(&veraxiv_crypto::canonicalize_value(&attestation).unwrap());
-        let (decision_signer, decision_key) = signer("policy-decision", "decision-key", [4; 32]);
-        trust.push(decision_key);
+        let (decision_signer, _) = signer("policy-decision", "decision-key", [4; 32]);
         let decision = sign(
             &decision_signer,
             serde_json::json!({
@@ -925,7 +1114,7 @@ mod tests {
                 "issuer":"issuer-a","algorithm":"Ed25519","key_id":"decision-key",
                 "issued_at":"2026-10-01T00:00:00.000Z","decision_id":"decision-1",
                 "action_id":"action-1","action_digest":action_digest,"principal_id":"principal-1",
-                "policy_bundle_digest":format!("sha256:{}", "c".repeat(64)),"activation_generation":1,
+                "policy_bundle_digest":value["receipt"]["payload"]["policy_bundle_digest"],"activation_generation":1,
                 "delegation_state_digest":format!("sha256:{}", "b".repeat(64)),"delegation_generation":1,
                 "evidence_root":raw_digest(b""),"signal_refs":[{"id":"sig-1","digest":attestation_digest}],
                 "outcome":"ALLOW","reason_codes":[],"matched_rules":["bound-signal"],"required_obligations":[],
@@ -934,6 +1123,10 @@ mod tests {
             }),
         );
         value["schema_version"] = serde_json::json!("1.1");
+        let decision_digest = raw_digest(&veraxiv_crypto::canonicalize_value(&decision).unwrap());
+        value["receipt"]["payload"]["decision_digest"] = serde_json::json!(decision_digest);
+        let (receipt_signer, _) = signer("execution-receipt", "receipt-key", [1; 32]);
+        value["receipt"] = sign(&receipt_signer, value["receipt"]["payload"].clone());
         value["decision"] = decision;
         value["signal_evidence"] = serde_json::json!([attestation]);
         (value, trust)

@@ -26,6 +26,16 @@ pub fn normalize_proposal(
     now: DateTime<Utc>,
 ) -> Result<Value, Error> {
     veraxiv_contracts::validate("action-proposal", proposal).map_err(|_| Error::Request)?;
+    if proposal["action_type"] == "artifact.publish"
+        && (proposal["artifact_refs"]
+            .as_array()
+            .is_none_or(|references| {
+                references.len() != 1
+                    || references[0]["digest"] != proposal["parameters"]["content_digest"]
+            }))
+    {
+        return Err(Error::Request);
+    }
     for (field, authoritative) in [
         ("principal_id", Some(actor.principal_id)),
         ("agent_id", actor.agent_id),
@@ -106,6 +116,20 @@ mod tests {
         })
     }
 
+    fn artifact_proposal() -> Value {
+        let digest = format!("sha256:{}", "d".repeat(64));
+        json!({
+            "schema_version":"1.0", "action_type":"artifact.publish",
+            "normalizer_id":"azure-blob-publish", "normalizer_version":"1.0",
+            "idempotency_key":"artifact-proposal-1", "parameters":{"content_digest":digest},
+            "resource":{"provider":"azure","type":"blob_container","account":"veraxivtest",
+                "container":"releases","environment":"staging"},
+            "delegation_chain":[{"id":"grant-1","digest":format!("sha256:{}", "b".repeat(64))}],
+            "task_refs":[{"id":"release-1","digest":format!("sha256:{}", "c".repeat(64))}],
+            "artifact_refs":[{"id":"artifact-1","digest":digest}], "context_refs":[]
+        })
+    }
+
     fn actor<'a>(tenant: &'a str, principal: &'a str) -> AuthenticatedActor<'a> {
         AuthenticatedActor {
             tenant_id: tenant,
@@ -117,6 +141,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cloud_run_proposals_preserve_observed_preconditions_and_separate_rollback() {
+        let now = Utc.with_ymd_and_hms(2026, 10, 8, 0, 0, 0).unwrap();
+        let mut source = proposal();
+        source["action_type"] = json!("deploy.rollback");
+        source["normalizer_id"] = json!("gcp-cloud-run");
+        source["resource"] = json!({"provider":"gcp","type":"cloud_run_service","project":"project-a","region":"us-central1","service":"api","environment":"staging"});
+        source["parameters"] = json!({"image_digest":format!("sha256:{}", "a".repeat(64)),"revision":"api-00001","traffic":[{"revision":"api-00001","percent":100}],"expected_current_image":format!("us-docker.pkg.dev/project-a/app/api@sha256:{}", "b".repeat(64)),"expected_generation":"5","expected_etag":"etag-5","expected_serving_revision":"api-00005"});
+        let intent = normalize_proposal(
+            &source,
+            "rollback-1",
+            &actor("tenant-1", "principal-1"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(intent["action_type"], "deploy.rollback");
+        assert_eq!(intent["parameters"], source["parameters"]);
+        assert_eq!(intent["principal_id"], "principal-1");
+        for field in [
+            "expected_current_image",
+            "expected_generation",
+            "expected_etag",
+            "expected_serving_revision",
+        ] {
+            let mut missing = source.clone();
+            missing["parameters"].as_object_mut().unwrap().remove(field);
+            assert!(
+                normalize_proposal(
+                    &missing,
+                    "rollback-1",
+                    &actor("tenant-1", "principal-1"),
+                    now
+                )
+                .is_err()
+            );
+        }
+        let mut promote = source;
+        promote["action_type"] = json!("deploy.promote");
+        let promoted = normalize_proposal(
+            &promote,
+            "promotion-1",
+            &actor("tenant-1", "principal-1"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(promoted["action_type"], "deploy.promote");
+    }
     #[test]
     fn proposal_normalization_uses_authenticated_identity_and_server_time() {
         let now = Utc.with_ymd_and_hms(2026, 10, 8, 0, 0, 0).unwrap();
@@ -182,4 +253,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn artifact_publication_requires_one_reference_matching_the_approved_digest() {
+        let now = Utc.with_ymd_and_hms(2026, 10, 8, 0, 0, 0).unwrap();
+        let mut valid = artifact_proposal();
+        veraxiv_contracts::validate("action-proposal", &valid).unwrap();
+        assert_eq!(
+            valid["artifact_refs"][0]["digest"],
+            valid["parameters"]["content_digest"]
+        );
+        let intent = normalize_proposal(
+            &valid,
+            "action-artifact-1",
+            &actor("tenant-1", "principal-1"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(intent["action_type"], "artifact.publish");
+        assert_eq!(
+            intent["artifact_refs"][0]["digest"],
+            intent["parameters"]["content_digest"]
+        );
+
+        valid["parameters"]["content_digest"] = json!(format!("sha256:{}", "e".repeat(64)));
+        assert_eq!(
+            normalize_proposal(
+                &valid,
+                "action-artifact-2",
+                &actor("tenant-1", "principal-1"),
+                now,
+            ),
+            Err(Error::Request)
+        );
+    }
 }

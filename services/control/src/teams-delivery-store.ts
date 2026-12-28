@@ -1,3 +1,4 @@
+import { deliveryStoreTransaction, type DeliveryCapture } from "./delivery-store-transaction.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {teamsReviewReference} from './teams-review-reference.js';
@@ -38,7 +39,7 @@ function installation(row:Record<string,unknown>):TeamsDeliveryInstallation{
  * row checks below are additional freshness checks, not signature verification. */
 export class PostgresTeamsDeliveryStore {
   #pool:Pool;
-  constructor(pool: Pool) {this.#pool=pool;}
+  constructor(pool: Pool, private readonly capture?: DeliveryCapture) {this.#pool=pool;}
   async reviewerGeneration(tenantId:string,managedTargetReference:string,reviewer:string):Promise<number>{
     if(!/^teams-review-[0-9a-f]{64}$/.test(managedTargetReference)||!id.test(reviewer))throw Error('DELIVERY_CONTEXT_INVALID');
     return this.tenant(tenantId,async client=>{
@@ -51,31 +52,13 @@ export class PostgresTeamsDeliveryStore {
       return verifyChannelReviewerHead(tenantId,'teams',managedTargetReference,candidate.head);
     });
   }
-  private async tenant<T>(
+  private tenant<T>(
     tenant: string,
     work: (client: PoolClient) => Promise<T>,
+    writes = false,
   ): Promise<T> {
-    if (!id.test(tenant)) throw new Error("DELIVERY_TENANT_INVALID");
-    const client = await this.#pool.connect();
-    let broken = false;
-    try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('veraxiv.tenant_id',$1,true)", [
-        tenant,
-      ]);
-      const result = await work(client);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        broken = true;
-      }
-      throw error;
-    } finally {
-      client.release(broken);
-    }
+    if (!id.test(tenant)) return Promise.reject(new Error("DELIVERY_TENANT_INVALID"));
+    return deliveryStoreTransaction(this.#pool, tenant, work, writes ? this.capture : undefined);
   }
   private async event(
     client: PoolClient,
@@ -112,7 +95,7 @@ export class PostgresTeamsDeliveryStore {
        await this.event(client,tenantId,row.job_id,state);if(state==='EXPIRED')expired++;else unknown++;
       }
       return Object.freeze({expired,unknown});
-    });
+    }, true);
   }
   /** Candidate hints only. Native current policy/reviewer/settings verification
    * and exact-context deduplication remain mandatory for every returned ID. */
@@ -195,7 +178,7 @@ export class PostgresTeamsDeliveryStore {
       );
       if (existing.rows[0]) return existing.rows[0].job_id;
       throw new Error("DELIVERY_CONTEXT_UNAVAILABLE");
-    });
+    }, true);
   }
   async claim(
     tenantId: string,
@@ -240,7 +223,7 @@ export class PostgresTeamsDeliveryStore {
         installationGeneration: Number(row.installation_generation),
         claims: Object.freeze(row.claims),
       });
-    });
+    }, true);
   }
   async begin(lease: TeamsDeliveryLease): Promise<boolean> {
     return this.tenant(lease.tenantId, async (client) => {
@@ -272,7 +255,7 @@ export class PostgresTeamsDeliveryStore {
         return true;
       }
       return false;
-    });
+    }, true);
   }
   /** Current installation for this exact live claim only. Native review proof
    * is still mandatory; returning a database row is never authorization. */
@@ -311,6 +294,6 @@ export class PostgresTeamsDeliveryStore {
       );
       if (!done.rowCount) throw new Error("DELIVERY_LEASE_CHANGED");
       await this.event(client, lease.tenantId, lease.jobId, result.status);
-    });
+    }, true);
   }
 }

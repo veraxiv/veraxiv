@@ -227,3 +227,144 @@ fn jose_original_body_bound_human_mfa_works_and_rejects_substitution_or_stale_tr
         .is_err()
     );
 }
+
+// F-APPROVAL-01: configured human issuers own opaque session identifiers;
+// these signed fixtures contain no real identity or authentication material.
+fn issuer_session_case(sid: &str) -> (Value, Value, Vec<u8>) {
+    let body = json!({"schema_version":"1.0","tenant_id":"tenant-a","provider":"github","installation_id":"github-review-test","external_user_id":"42","principal_id":"human-a","expected_revision":0,"operation":"BIND","idempotency_key":"session-compatibility"});
+    let digest = veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&body).unwrap());
+    let mut c = claims();
+    c["sid"] = json!(sid);
+    c["nonce"] = json!(format!(
+        "vrx-admin:change-channel-reviewer:{digest}:{}",
+        "r".repeat(32)
+    ));
+    let trust = json!({"issuer":"https://idp.example.test","audience":"console","fresh_until":NOW+300,"jwks":jwks("human-session-key")});
+    (body, c, serde_json::to_vec(&trust).unwrap())
+}
+fn checked_issuer_session(
+    body: &Value,
+    c: &Value,
+    trust: &[u8],
+) -> crate::Result<crate::human_admin::VerifiedHuman> {
+    human_config().verify_approval_channel_binding(&token("human-session-key", c), body, trust, NOW)
+}
+#[test]
+fn human_issuer_session_hyphen_prefix_authenticates_original_body() {
+    let (body, c, trust) = issuer_session_case("-abcdefghijklmnopqrstuvw");
+    let v = checked_issuer_session(&body, &c, &trust).unwrap();
+    assert_eq!(
+        v.original_identity(),
+        ("https://idp.example.test", "original-subject")
+    );
+    assert_eq!(
+        v.request_digest,
+        veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&body).unwrap())
+    );
+    assert_eq!(v.operation, "change-channel-reviewer");
+}
+#[test]
+fn human_issuer_session_underscore_prefix_authenticates_original_body() {
+    let (body, c, trust) = issuer_session_case("_abcdefghijklmnopqrstuvw");
+    let v = checked_issuer_session(&body, &c, &trust).unwrap();
+    assert_eq!(v.subject, "original-subject");
+    assert_eq!(v.authentication_time, NOW);
+    assert_eq!(v.valid_until, NOW + 120);
+}
+#[test]
+fn human_issuer_session_bounds_and_unsafe_characters_are_still_refused() {
+    let (body, c, trust) = issuer_session_case(&format!("-{}", "a".repeat(127)));
+    assert!(checked_issuer_session(&body, &c, &trust).is_ok());
+    for sid in [
+        "".to_owned(),
+        format!("-{}", "a".repeat(128)),
+        ".session".into(),
+        ":session".into(),
+        "-bad session".into(),
+        "_bad/session".into(),
+        "_bad\nsession".into(),
+        "_é".into(),
+    ] {
+        let mut bad = c.clone();
+        bad["sid"] = json!(sid);
+        assert!(checked_issuer_session(&body, &bad, &trust).is_err());
+    }
+}
+#[test]
+fn human_issuer_session_forged_signature_does_not_authenticate() {
+    let (body, c, trust) = issuer_session_case("-original-session");
+    let forged = signed_with("human-session-key", &c, &OTHER);
+    assert!(matches!(
+        human_config().verify_approval_channel_binding(&forged, &body, &trust, NOW),
+        Err(Error::Signature)
+    ));
+    let original = token("human-session-key", &c);
+    let parts: Vec<_> = original.split('.').collect();
+    let mut changed = c;
+    changed["sid"] = json!("_different-session");
+    let replaced = format!(
+        "{}.{}.{}",
+        parts[0],
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&changed).unwrap()),
+        parts[2]
+    );
+    assert!(matches!(
+        human_config().verify_approval_channel_binding(&replaced, &body, &trust, NOW),
+        Err(Error::Signature)
+    ));
+}
+#[test]
+fn human_issuer_session_does_not_bypass_mfa_body_or_issuer_binding() {
+    let (body, c, trust) = issuer_session_case("_original-session");
+    for (field, value) in [
+        ("iss", json!("https://other.example")),
+        ("aud", json!("other")),
+        ("azp", json!("other")),
+        ("amr", json!(["pwd"])),
+        ("auth_time", json!(NOW - 121)),
+        ("exp", json!(NOW)),
+        ("nonce", json!("unbound")),
+    ] {
+        let mut bad = c.clone();
+        bad[field] = value;
+        assert!(checked_issuer_session(&body, &bad, &trust).is_err());
+    }
+    let mut changed = body.clone();
+    changed["tenant_id"] = json!("tenant-other");
+    assert!(checked_issuer_session(&changed, &c, &trust).is_err());
+}
+#[test]
+fn human_issuer_session_does_not_change_workload_or_jti_grammar() {
+    let (body, c, trust) = issuer_session_case("_original-session");
+    assert!(matches!(
+        keys("human-session-key").unwrap().verify(
+            &token("human-session-key", &c),
+            &profile(),
+            NOW,
+            0
+        ),
+        Err(Error::Claims)
+    ));
+    let mut bad = c;
+    bad["jti"] = json!("_not-an-application-event-id");
+    assert!(matches!(
+        checked_issuer_session(&body, &bad, &trust),
+        Err(Error::Claims)
+    ));
+}
+#[test]
+fn human_issuer_session_requires_exact_pinned_trust_and_fresh_snapshot() {
+    let (body, c, trust) = issuer_session_case("-original-session");
+    let mut wrong: Value = serde_json::from_slice(&trust).unwrap();
+    wrong["jwks"] = jwks("other-key");
+    assert!(matches!(
+        checked_issuer_session(&body, &c, &serde_json::to_vec(&wrong).unwrap()),
+        Err(Error::Trust)
+    ));
+    let mut stale: Value = serde_json::from_slice(&trust).unwrap();
+    stale["fresh_until"] = json!(NOW);
+    assert!(matches!(
+        checked_issuer_session(&body, &c, &serde_json::to_vec(&stale).unwrap()),
+        Err(Error::Trust)
+    ));
+}

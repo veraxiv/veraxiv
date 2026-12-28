@@ -4,7 +4,7 @@
 //! an explicitly supported request into bounded policy facts; unsupported or
 //! ambiguous input fails closed.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlparser::{
     ast::{
@@ -13,11 +13,13 @@ use sqlparser::{
     dialect::PostgreSqlDialect,
     parser::Parser,
 };
-
+use std::collections::BTreeMap;
 use std::fmt;
 
+pub mod kubernetes;
 pub mod application_secret;
 pub mod postgres_review;
+pub mod github_release;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -78,10 +80,17 @@ fn digest(raw: &[u8]) -> String {
 }
 
 /// Returns the immutable delegation-scope identifier for the exact typed
-/// target. Local actions carry a registry `id`; application-secret actions use
-/// a domain-specific identifier bound to the namespace and secret ID.
+/// target. Older/local action variants carry an explicit registry `id`;
+/// Cloud Run and GitHub variants use typed resource objects without one, so
+/// derive a stable, domain-separated ID from every target-identity field.
+/// This binds grants to a specific service or pull request without treating
+/// project/repository names as prefixes or accepting caller-selected aliases.
 pub fn delegation_resource_id(action_type: &str, resource: &Value) -> Result<String> {
+	if action_type == "code.release" {return github_release::ReleaseTagTarget::from_resource(resource)?.resource_id();}
 	if action_type == "secret.read" {return application_secret::resource_id(resource);}
+	if action_type == "kubernetes.deployment.image.update" {
+		return kubernetes::resource_id(resource);
+	}
     if let Some(id) = resource.get("id").and_then(Value::as_str) {
         if !id.is_empty()
             && id.len() <= 128
@@ -95,7 +104,90 @@ pub fn delegation_resource_id(action_type: &str, resource: &Value) -> Result<Str
         return Err(Error::InvalidScope);
     }
 
-    Err(Error::InvalidScope)
+    let (prefix, identity, domain) = match action_type {
+        "deploy.promote" | "deploy.rollback" | "cloud.resource.delete" | "deploy.create"
+            if resource["provider"] == "gcp" && resource["type"] == "cloud_run_service" =>
+        {
+            let project = resource["project"].as_str().ok_or(Error::InvalidScope)?;
+            let region = resource["region"].as_str().ok_or(Error::InvalidScope)?;
+            let service = resource["service"].as_str().ok_or(Error::InvalidScope)?;
+            let environment = resource["environment"]
+                .as_str()
+                .ok_or(Error::InvalidScope)?;
+            if [project, region, service, environment].contains(&"") {
+                return Err(Error::InvalidScope);
+            }
+            let identity = BTreeMap::from([
+                ("provider".to_owned(), json!("gcp")),
+                ("type".to_owned(), json!("cloud_run_service")),
+                ("project".to_owned(), json!(project)),
+                ("region".to_owned(), json!(region)),
+                ("service".to_owned(), json!(service)),
+                ("environment".to_owned(), json!(environment)),
+            ]);
+            (
+                "gcp-cloud-run",
+                identity,
+                b"veraxiv:delegation-resource:gcp-cloud-run:v1\0".as_slice(),
+            )
+        }
+        "code.merge" if resource["provider"] == "github" && resource["type"] == "pull_request" => {
+            let owner = resource["owner"].as_str().ok_or(Error::InvalidScope)?;
+            let repository = resource["repository"].as_str().ok_or(Error::InvalidScope)?;
+            let pr_number = resource["pr_number"].as_u64().ok_or(Error::InvalidScope)?;
+            let base_branch = resource["base_branch"]
+                .as_str()
+                .ok_or(Error::InvalidScope)?;
+            if owner.is_empty() || repository.is_empty() || base_branch.is_empty() || pr_number == 0
+            {
+                return Err(Error::InvalidScope);
+            }
+            let identity = BTreeMap::from([
+                ("provider".to_owned(), json!("github")),
+                ("type".to_owned(), json!("pull_request")),
+                ("owner".to_owned(), json!(owner)),
+                ("repository".to_owned(), json!(repository)),
+                ("pr_number".to_owned(), json!(pr_number)),
+                ("base_branch".to_owned(), json!(base_branch)),
+            ]);
+            (
+                "github-pull-request",
+                identity,
+                b"veraxiv:delegation-resource:github-pull-request:v1\0".as_slice(),
+            )
+        }
+        "artifact.publish"
+            if resource["provider"] == "azure" && resource["type"] == "blob_container" =>
+        {
+            let account = resource["account"].as_str().ok_or(Error::InvalidScope)?;
+            let container = resource["container"].as_str().ok_or(Error::InvalidScope)?;
+            let environment = resource["environment"]
+                .as_str()
+                .ok_or(Error::InvalidScope)?;
+            if account.is_empty() || container.is_empty() || environment.is_empty() {
+                return Err(Error::InvalidScope);
+            }
+            let identity = BTreeMap::from([
+                ("provider".to_owned(), json!("azure")),
+                ("type".to_owned(), json!("blob_container")),
+                ("account".to_owned(), json!(account)),
+                ("container".to_owned(), json!(container)),
+                ("environment".to_owned(), json!(environment)),
+            ]);
+            (
+                "azure-blob-container",
+                identity,
+                b"veraxiv:delegation-resource:azure-blob-container:v1\0".as_slice(),
+            )
+        }
+        _ => return Err(Error::InvalidScope),
+    };
+    let canonical = serde_json::to_vec(&identity).map_err(|_| Error::InvalidScope)?;
+    let mut bytes = Vec::with_capacity(domain.len() + canonical.len());
+    bytes.extend_from_slice(domain);
+    bytes.extend_from_slice(&canonical);
+    let digest = digest(&bytes);
+    Ok(format!("{prefix}:{digest}"))
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -466,17 +558,70 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn delegation_resource_ids_require_supported_exact_local_scope() {
+    fn delegation_resource_ids_are_stable_exact_and_domain_separated() {
+        let cloudrun = json!({"provider":"gcp","type":"cloud_run_service","project":"veraxiv-test",
+            "region":"us-central1","service":"api-staging","environment":"staging"});
+        let cloudrun_id = delegation_resource_id("deploy.promote", &cloudrun).unwrap();
+        assert_eq!(
+            cloudrun_id,
+            "gcp-cloud-run:sha256:2a69db33dfcd831061c44e83434383211afae49064851f425caf2d86d64fbee1"
+        );
+        assert!(cloudrun_id.starts_with("gcp-cloud-run:sha256:"));
+        assert_eq!(cloudrun_id.len(), "gcp-cloud-run:sha256:".len() + 64);
+        assert_eq!(
+            delegation_resource_id("deploy.promote", &cloudrun).unwrap(),
+            cloudrun_id
+        );
+        for (field, replacement) in [
+            ("project", json!("other-project")),
+            ("region", json!("us-east1")),
+            ("service", json!("other-service")),
+            ("environment", json!("production")),
+        ] {
+            let mut changed = cloudrun.clone();
+            changed[field] = replacement;
+            assert_ne!(
+                delegation_resource_id("deploy.promote", &changed).unwrap(),
+                cloudrun_id
+            );
+        }
+
+        let github = json!({"provider":"github","type":"pull_request","owner":"veraxiv",
+            "repository":"platform","pr_number":42,"base_branch":"main"});
+        let github_id = delegation_resource_id("code.merge", &github).unwrap();
+        assert!(github_id.starts_with("github-pull-request:sha256:"));
+        assert_ne!(github_id, cloudrun_id);
+        let mut changed_github = github.clone();
+        changed_github["repository"] = json!("another-repo");
+        assert_ne!(
+            delegation_resource_id("code.merge", &changed_github).unwrap(),
+            github_id
+        );
+        let azure = json!({"provider":"azure","type":"blob_container","account":"veraxivtest",
+            "container":"releases","environment":"staging"});
+        let azure_id = delegation_resource_id("artifact.publish", &azure).unwrap();
+        assert!(azure_id.starts_with("azure-blob-container:sha256:"));
+        for (field, replacement) in [
+            ("account", json!("otheraccount")),
+            ("container", json!("other-container")),
+            ("environment", json!("production")),
+        ] {
+            let mut changed = azure.clone();
+            changed[field] = replacement;
+            assert_ne!(
+                delegation_resource_id("artifact.publish", &changed).unwrap(),
+                azure_id
+            );
+        }
         assert_eq!(
             delegation_resource_id("local.conformance", &json!({"id":"resource-a"})).unwrap(),
             "resource-a"
         );
         assert_eq!(
-            delegation_resource_id("deploy.promote", &json!({"provider":"gcp","type":"cloud_run_service"})),
-            Err(Error::InvalidScope)
-        );
-        assert_eq!(
-            delegation_resource_id("code.merge", &json!({"provider":"github","type":"pull_request"})),
+            delegation_resource_id(
+                "deploy.promote",
+                &json!({"provider":"gcp","type":"cloud_run_service"})
+            ),
             Err(Error::InvalidScope)
         );
     }
@@ -673,3 +818,5 @@ mod tests {
         assert!(veraxiv_contracts::validate("action-intent", &drop).is_err());
     }
 }
+
+pub mod generic;

@@ -1,6 +1,6 @@
 //! Closed immutable Choice output. An observation is not an authorization.
 use crate::{Error, Result};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 fn label(value: &str) -> bool {
     !value.is_empty()

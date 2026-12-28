@@ -25,6 +25,9 @@ use veraxiv_crypto::{
     verify_envelope,
 };
 use veraxiv_receipt_verifier::{Check, Options, verify_bundle};
+#[path = "receipt/github_managed_merge.rs"]
+mod managed_merge_receipt;
+
 const MAX_CONFIG: usize = 32 * 1024;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_BATCH: i64 = 256;
@@ -32,6 +35,10 @@ const MAX_BATCH: i64 = 256;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Configuration {
+    #[serde(default)]
+    github_release: Option<ReleaseReceiptProfile>,
+    #[serde(default)]
+    github_managed_merge: Option<managed_merge_receipt::Profile>,
     #[serde(default)]
     application_secret_configuration_trust_path: Option<String>,
     runtime_dsn: String,
@@ -70,6 +77,19 @@ struct Configuration {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReleaseReceiptProfile {
+    source: veraxiv_execution::github_release_evidence::Source,
+    writer_uid: u32,
+    observer_uid: u32,
+}
+#[derive(Clone, Copy)]
+struct ReleaseReceiptContext {
+    writer_uid: u32,
+    observer_uid: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EvidenceKeyConfig {
     tenant_id: String,
     issuer: String,
@@ -97,6 +117,13 @@ struct Keys {
 
 #[derive(Clone)]
 struct PendingReceipt {
+    merge_audit: Option<Value>,
+    merge_context: Option<managed_merge_receipt::Context>,
+    release_audit: Option<Value>,
+    release_context: Option<ReleaseReceiptContext>,
+    dispatch_consumed_at: Option<DateTime<Utc>>,
+    dispatch_completed_at: Option<DateTime<Utc>>,
+    dispatch_expires_at: Option<DateTime<Utc>>,
     secret_configuration:
         Option<veraxiv_execution::application_secret_observation::VerifiedConfiguration>,
     secret_audit: Option<Value>,
@@ -442,11 +469,12 @@ fn pending_rows(
     let rows = tx.query(
         "SELECT o.authorization_id,o.action_id,o.receipt_id,o.status,o.result,o.receipt_envelope,\
                 a.intent,a.action_digest,a.decision_envelope,a.decision_digest,a.policy_bundle_digest,a.adapter_id,a.adapter_version,\
-                d.status AS admission_status,d.principal_id,d.agent_id,d.instance_id \
+                d.status AS admission_status,d.principal_id,d.agent_id,d.instance_id,d.consumed_at,d.completed_at,d.expires_at AS dispatch_expires_at \
          FROM vrx_execution.execution_receipt_outbox o \
          JOIN vrx_execution.actions a ON a.tenant_id=o.tenant_id AND a.action_id=o.action_id \
          JOIN vrx_execution.dispatch_admissions d ON d.tenant_id=o.tenant_id AND d.authorization_id=o.authorization_id \
          WHERE o.tenant_id=$1 AND o.status<>'COMMITTED' \
+           AND COALESCE(a.intent->>'schema_version','1.0')='1.0' \
          ORDER BY o.created_at,o.authorization_id LIMIT $2",
         &[&config.tenant_id, &config.max_batch],
     ).map_err(|_| "OUTBOX_READ_FAILED")?;
@@ -454,8 +482,11 @@ fn pending_rows(
         .iter()
         .map(pending_from_row)
         .collect::<Result<Vec<_>, _>>()?;
+    records.retain(|record| legacy_receipt_schema_supported(&record.intent));
     for record in &mut records {
         load_secret_audit(&mut tx, &config.tenant_id, record)?;
+        load_release_audit(&mut tx, &config.tenant_id, record)?;
+        managed_merge_receipt::load_audit(&mut tx, &config.tenant_id, record)?;
     }
     records.retain(|record| {
         !(record.secret_wait
@@ -466,12 +497,30 @@ fn pending_rows(
     Ok(records)
 }
 
+// This worker emits the v1 execution-receipt contract. Generic v2 actions
+// already share the terminal outbox, but must be handled by a v2 worker that
+// uses v2 digests and disclosures; the v1 builder must never reinterpret them.
+fn legacy_receipt_schema_supported(intent: &Value) -> bool {
+    match intent.get("schema_version") {
+        None => true,
+        Some(Value::String(version)) => version == "1.0",
+        Some(_) => false,
+    }
+}
+
 fn pending_from_row(row: &Row) -> Result<PendingReceipt, &'static str> {
     let result: Value = row.get("result");
     if !result.is_object() {
         return Err("OUTBOX_RECORD_INVALID");
     }
     Ok(PendingReceipt {
+        merge_audit: None,
+        merge_context: None,
+        release_audit: None,
+        release_context: None,
+        dispatch_consumed_at: row.get("consumed_at"),
+        dispatch_completed_at: row.get("completed_at"),
+        dispatch_expires_at: Some(row.get("dispatch_expires_at")),
         secret_configuration: None,
         secret_audit: None,
         secret_wait: false,
@@ -500,6 +549,18 @@ fn build_payload(
     config: &Configuration,
     now: DateTime<Utc>,
 ) -> Result<Value, &'static str> {
+    if managed_merge_receipt::selected(record)
+        && record.admission_status == "COMPLETED"
+        && !managed_merge_receipt::context_bound(record)
+    {
+        return Err("MANAGED_MERGE_SOURCE_EVIDENCE_REQUIRED");
+    }
+    if record.intent["action_type"] == "code.release"
+        && record.admission_status == "COMPLETED"
+        && record.release_context.is_none()
+    {
+        return Err("RELEASE_SOURCE_EVIDENCE_REQUIRED");
+    }
     if record.intent["action_type"] == "secret.read"
         && !veraxiv_execution::application_secret_observation::metadata_result_valid(
             &record.intent,
@@ -588,6 +649,12 @@ fn build_payload(
     ) {
         reason_codes.push(record.result["reason_code"].as_str().unwrap());
     }
+    if record.intent["action_type"] == "code.release"
+        && reconciliation_status == "DRIFT_DETECTED"
+        && !reason_codes.contains(&"DRIFT_DETECTED")
+    {
+        reason_codes.push("DRIFT_DETECTED");
+    }
     let result_bytes = canonicalize_value(&record.result).map_err(|_| "RESULT_INVALID")?;
     let mut payload = json!({
         "schema_version":"1.0","tenant_id":config.tenant_id,"kind":"execution-receipt",
@@ -621,6 +688,162 @@ fn execution_status(status: &str) -> Result<&'static str, &'static str> {
         "OUTCOME_UNKNOWN" => Ok("OUTCOME_UNKNOWN"),
         _ => Err("EXECUTION_NOT_TERMINAL"),
     }
+}
+
+fn release_time(v: &Value) -> Result<DateTime<Utc>, &'static str> {
+    DateTime::parse_from_rfc3339(v.as_str().ok_or("RELEASE_TIME_INVALID")?)
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|_| "RELEASE_TIME_INVALID")
+}
+fn load_release_audit(
+    tx: &mut postgres::Transaction<'_>,
+    tenant: &str,
+    record: &mut PendingReceipt,
+) -> Result<(), &'static str> {
+    if record.intent["action_type"] != "code.release" {
+        return Ok(());
+    }
+    record.release_audit=tx.query_opt("SELECT to_jsonb(r) FROM vrx_execution.github_release_evidence_reads r WHERE tenant_id=$1 AND authorization_id=$2",&[&tenant,&record.authorization_id]).map_err(|_|"RELEASE_CUSTODY_AUDIT_UNAVAILABLE")?.map(|row|row.get(0));
+    Ok(())
+}
+// The evidence manifest has already passed actual signature, purpose, tenant,
+// and exact decision-root validation in load_evidence_manifest. No raw source
+// content or blob key is disclosed to the receipt signer.
+fn verify_release_evidence_metadata(
+    record: &PendingReceipt,
+    profile: &ReleaseReceiptProfile,
+    envelopes: &[Value],
+) -> Result<ReleaseReceiptContext, &'static str> {
+    const DENIED: &str = "RELEASE_SOURCE_METADATA_INVALID";
+    let audit = record.release_audit.as_ref().ok_or(DENIED)?;
+    let intent = &record.intent;
+    let source = &profile.source;
+    if record.adapter_id != "github-new-release-tag"
+        || record.adapter_version != "1.0"
+        || record.decision_envelope["payload"]["risk_tier"] != "R4"
+        || record.decision_envelope["payload"]["outcome"] != "ALLOW"
+        || profile.writer_uid == 0
+        || profile.observer_uid == 0
+        || profile.writer_uid == profile.observer_uid
+        || !(1..=300).contains(&source.maximum_ttl_seconds)
+        || audit["tenant_id"] != intent["tenant_id"]
+        || audit["authorization_id"] != record.authorization_id
+    {
+        return Err(DENIED);
+    }
+    let proposal = audit["proposal_digest"]
+        .as_str()
+        .filter(|s| valid_digest(s))
+        .ok_or(DENIED)?;
+    let expected = veraxiv_execution::github_release_evidence::evidence_id(
+        intent["tenant_id"].as_str().ok_or(DENIED)?,
+        &record.action_id,
+        proposal,
+    )?;
+    if audit["evidence_id"] != expected {
+        return Err(DENIED);
+    }
+    let matching = envelopes
+        .iter()
+        .filter(|e| e["payload"]["evidence_id"] == expected)
+        .collect::<Vec<_>>();
+    if matching.len() != 1 {
+        return Err(DENIED);
+    };
+    let payload = &matching[0]["payload"];
+    let digest = object_digest(
+        "evidence-record",
+        &canonicalize_value(payload).map_err(|_| DENIED)?,
+    )
+    .map_err(|_| DENIED)?;
+    let tasks = intent["task_refs"]
+        .as_array()
+        .ok_or(DENIED)?
+        .iter()
+        .map(|r| r["id"].clone())
+        .collect::<Vec<_>>();
+    let sent = release_time(&record.result["attempt"]["sent_at"])?;
+    let confirmed = release_time(&record.result["attempt"]["confirmed_at"])?;
+    let observed = release_time(&payload["observed_at"])?;
+    let collected = release_time(&payload["collected_at"])?;
+    let issued = release_time(&payload["issued_at"])?;
+    let expiry = release_time(&payload["expires_at"])?;
+    let read = release_time(&audit["read_at"])?;
+    if payload["tenant_id"] != intent["tenant_id"]
+        || payload["issuer"] != source.issuer
+        || payload["key_id"] != source.key_id
+        || payload["source_id"] != source.source_id
+        || payload["collector_identity"] != source.collector_identity
+        || payload["type"] != "release.readiness"
+        || payload["trust_class"] != "first_party_observed"
+        || audit["content_digest"] != payload["content_digest"]
+        || audit["record_digest"] != digest
+        || payload["related_actions"] != json!([record.action_id])
+        || payload["related_tasks"] != json!(tasks)
+        || payload["related_artifacts"] != intent["artifact_refs"]
+        || observed > collected
+        || collected > issued
+        || issued > read
+        || read > sent + chrono::Duration::milliseconds(1)
+        || sent > confirmed
+        || expiry <= confirmed
+        || expiry - observed > chrono::Duration::seconds(source.maximum_ttl_seconds as i64)
+    {
+        return Err(DENIED);
+    }
+    Ok(ReleaseReceiptContext {
+        writer_uid: profile.writer_uid,
+        observer_uid: profile.observer_uid,
+    })
+}
+fn checked_release_observation(record: &PendingReceipt) -> Option<Value> {
+    if record.admission_status != "COMPLETED"
+        || record.adapter_id != "github-new-release-tag"
+        || record.adapter_version != "1.0"
+    {
+        return None;
+    }
+    let context = record.release_context?;
+    let result = &record.result;
+    let attempt = &result["attempt"];
+    if result.as_object()?.len() != 7
+        || attempt.as_object()?.len() != 4
+        || attempt["writer_uid"].as_u64()? != u64::from(context.writer_uid)
+        || attempt["observer_uid"].as_u64()? != u64::from(context.observer_uid)
+    {
+        return None;
+    }
+    let sent = release_time(&attempt["sent_at"]).ok()?;
+    let confirmed = release_time(&attempt["confirmed_at"]).ok()?;
+    let consumed = record.dispatch_consumed_at?;
+    let completed = record.dispatch_completed_at?;
+    let expires = record.dispatch_expires_at?;
+    let read = release_time(&record.release_audit.as_ref()?["read_at"]).ok()?;
+    if consumed > read
+        || read > sent + chrono::Duration::milliseconds(1)
+        || sent > confirmed
+        || confirmed >= expires
+        || completed < confirmed
+        || confirmed >= release_time(&record.intent["expires_at"]).ok()?
+        || confirmed >= release_time(&record.decision_envelope["payload"]["expires_at"]).ok()?
+    {
+        return None;
+    }
+    let checked = veraxiv_execution::github_release_reconciliation::reconcile(
+        &record.intent,
+        &result["observation"],
+        veraxiv_execution::github_release_reconciliation::RecordedAttempt::ResponseConfirmed {
+            confirmed_at: confirmed,
+        },
+        completed,
+    )
+    .ok()?;
+    let mut projected = result.clone();
+    projected.as_object_mut()?.remove("attempt");
+    if projected != *checked.value() {
+        return None;
+    };
+    Some(projected)
 }
 
 fn checked_secret_observation(
@@ -680,12 +903,165 @@ fn load_secret_audit(
     Ok(())
 }
 
+fn checked_deletion_observation(record: &PendingReceipt) -> Option<Value> {
+    let raw = json!({"target":record.result["target"],"provider_result":record.result["provider_result"]});
+    let checked =
+        veraxiv_execution::cloudrun_deletion::reconcile(&record.intent, &raw, Utc::now()).ok()?;
+    if checked == record.result {
+        Some(checked)
+    } else {
+        None
+    }
+}
+
+fn checked_creation_observation(record: &PendingReceipt) -> Option<Value> {
+    let raw = json!({"target":record.result["target"],"provider_result":record.result["provider_result"]});
+    let checked =
+        veraxiv_execution::cloudrun_creation::reconcile(&record.intent, &raw, Utc::now()).ok()?;
+    if checked == record.result {
+        Some(checked)
+    } else {
+        None
+    }
+}
+
+fn checked_azure_observation(record: &PendingReceipt) -> Option<Value> {
+    if record.admission_status != "COMPLETED" {
+        return None;
+    }
+    let raw = json!({"target":record.result["target"],"provider_result":record.result["provider_result"]});
+    let checked =
+        veraxiv_execution::azure_publication::reconcile(&record.intent, &raw, Utc::now()).ok()?;
+    if checked != record.result {
+        return None;
+    }
+    let observed = DateTime::parse_from_rfc3339(raw["provider_result"]["observed_at"].as_str()?)
+        .ok()?
+        .with_timezone(&Utc);
+    let consumed = record.dispatch_consumed_at?;
+    let completed = record.dispatch_completed_at?;
+    let expires = record.dispatch_expires_at?;
+    if consumed >= expires
+        || completed < consumed
+        || observed < consumed
+        || observed > completed
+        || observed > expires
+    {
+        return None;
+    }
+    Some(checked)
+}
+
+// Execution uncertainty and observed-state mismatch are independent facts.
+// Preserve only a closed, action-bound native PostgreSQL drift observation;
+// this path cannot produce VERIFIED, EXECUTED, L4 or a new execution window.
+fn checked_postgres_unknown_drift(record: &PendingReceipt) -> Option<&str> {
+    if record.admission_status != "OUTCOME_UNKNOWN"
+        || record.adapter_id != "postgres-destructive"
+        || record.adapter_version != "1.0"
+        || record.intent["normalizer_id"] != "postgres-destructive-sql"
+        || record.intent["normalizer_version"] != "1.0"
+        || record.intent["action_id"] != record.action_id
+        || record.intent["principal_id"] != record.principal_id
+        || record.intent["tenant_id"] != record.decision_envelope["payload"]["tenant_id"]
+        || !matches!(
+            record.intent["action_type"].as_str(),
+            Some("database.write" | "database.delete")
+        )
+        || record.intent["resource"]["provider"] != "postgres"
+        || record.intent["resource"]["type"] != "database_table"
+    {
+        return None;
+    }
+    let consumed = record.dispatch_consumed_at?;
+    let completed = record.dispatch_completed_at?;
+    if consumed >= record.dispatch_expires_at? || completed < consumed {
+        return None;
+    }
+    // Independently reconstruct the adapter's versioned empty-row/table-absence
+    // postcondition from the immutable operation; no SQL or credential access.
+    let desired = match record.intent["parameters"]["operation"].as_str()? {
+        "delete_rows" => raw_digest(
+            &[
+                b"veraxiv:postgres:matching-rows:v1\0".as_slice(),
+                &0u64.to_be_bytes(),
+            ]
+            .concat(),
+        ),
+        "drop_table" => raw_digest(b"veraxiv:postgres:table-absent:v1\0"),
+        _ => return None,
+    };
+    let result = record.result.as_object()?;
+    if result.len() != 7
+        || result.get("target")? != "postgres"
+        || result.get("action_id")? != &record.action_id
+        || !matches!(
+            result.get("execution_status")?.as_str(),
+            Some("Succeeded" | "OutcomeUnknown")
+        )
+        || !matches!(
+            result.get("reconciliation_status")?.as_str(),
+            Some("DriftDetected" | "DRIFT_DETECTED")
+        )
+        || result.get("reason_code")? != "DRIFT_DETECTED"
+        || result.get("desired_state_digest")? != &desired
+    {
+        return None;
+    }
+    let observed = result.get("observed_state_digest")?.as_str()?;
+    (valid_digest(observed) && observed != desired).then_some(observed)
+}
+
 fn reconciliation_status(record: &PendingReceipt) -> &'static str {
+    if checked_postgres_unknown_drift(record).is_some() {
+        return "DRIFT_DETECTED";
+    }
     if record.admission_status != "COMPLETED" {
         return "INDETERMINATE";
     }
+    if managed_merge_receipt::selected(record) {
+        return match managed_merge_receipt::checked_observation(record)
+            .as_ref()
+            .and_then(|v| v["reconciliation_status"].as_str())
+        {
+            Some("VERIFIED") => "VERIFIED",
+            Some("DRIFT_DETECTED") => "DRIFT_DETECTED",
+            _ => "INDETERMINATE",
+        };
+    }
+    if record.intent["action_type"] == "code.release" {
+        return match checked_release_observation(record)
+            .as_ref()
+            .and_then(|v| v["reconciliation_status"].as_str())
+        {
+            Some("VERIFIED") => "VERIFIED",
+            Some("MISMATCH") => "DRIFT_DETECTED",
+            _ => "INDETERMINATE",
+        };
+    }
     if record.intent["action_type"] == "secret.read" {
         return if checked_secret_observation(record).is_some() {
+            "VERIFIED"
+        } else {
+            "INDETERMINATE"
+        };
+    }
+    if record.intent["action_type"] == "artifact.publish" {
+        return if checked_azure_observation(record).is_some() {
+            "VERIFIED"
+        } else {
+            "INDETERMINATE"
+        };
+    }
+    if record.intent["action_type"] == "deploy.create" {
+        return if checked_creation_observation(record).is_some() {
+            "VERIFIED"
+        } else {
+            "INDETERMINATE"
+        };
+    }
+    if record.intent["action_type"] == "cloud.resource.delete" {
+        return if checked_deletion_observation(record).is_some() {
             "VERIFIED"
         } else {
             "INDETERMINATE"
@@ -697,14 +1073,53 @@ fn reconciliation_status(record: &PendingReceipt) -> &'static str {
         Some("Indeterminate" | "INDETERMINATE") => "INDETERMINATE",
         Some("ReconciliationFailed" | "RECONCILIATION_FAILED") => "RECONCILIATION_FAILED",
         _ if record.result["reconciled"] == true => "VERIFIED",
+        _ if record.result["target"] == "cloud-run"
+            && record.result["provider_result"]["revision"].is_string()
+            && record.result["provider_result"]["image_digest"].is_string() =>
+        {
+            "VERIFIED"
+        }
         _ => "NOT_STARTED",
     }
 }
 
 fn post_state(record: &PendingReceipt) -> Option<(String, String)> {
+    if record.admission_status != "COMPLETED"
+        && (record.adapter_id == "postgres-destructive"
+            || record.intent["normalizer_id"] == "postgres-destructive-sql"
+            || record.result["target"] == "postgres")
+    {
+        return checked_postgres_unknown_drift(record)
+            .map(|digest| (record.authorization_id.clone(), digest.to_owned()));
+    }
+    if managed_merge_receipt::selected(record)
+        && managed_merge_receipt::checked_observation(record).is_none()
+    {
+        return None;
+    }
+    if record.intent["action_type"] == "artifact.publish"
+        && checked_azure_observation(record).is_none()
+    {
+        return None;
+    }
+    if record.intent["action_type"] == "code.release"
+        && checked_release_observation(record).is_none()
+    {
+        return None;
+    }
     if record.intent["action_type"] == "secret.read" {
         let observed = checked_secret_observation(record)?;
         return Some((record.authorization_id.clone(), observed.audit_digest));
+    }
+    if record.intent["action_type"] == "deploy.create"
+        && checked_creation_observation(record).is_none()
+    {
+        return None;
+    }
+    if record.intent["action_type"] == "cloud.resource.delete"
+        && checked_deletion_observation(record).is_none()
+    {
+        return None;
     }
     let result = &record.result;
     for key in ["observed_state_digest", "observed_digest"] {
@@ -781,7 +1196,7 @@ fn load_record(
     let row = tx.query_opt(
         "SELECT o.authorization_id,o.action_id,o.receipt_id,o.status,o.result,o.receipt_envelope,\
                 a.intent,a.action_digest,a.decision_envelope,a.decision_digest,a.policy_bundle_digest,a.adapter_id,a.adapter_version,\
-                d.status AS admission_status,d.principal_id,d.agent_id,d.instance_id \
+                d.status AS admission_status,d.principal_id,d.agent_id,d.instance_id,d.consumed_at,d.completed_at,d.expires_at AS dispatch_expires_at \
          FROM vrx_execution.execution_receipt_outbox o \
          JOIN vrx_execution.actions a ON a.tenant_id=o.tenant_id AND a.action_id=o.action_id \
          JOIN vrx_execution.dispatch_admissions d ON d.tenant_id=o.tenant_id AND d.authorization_id=o.authorization_id \
@@ -791,6 +1206,7 @@ fn load_record(
     let mut record = row.as_ref().map(pending_from_row).transpose()?;
     if let Some(record) = &mut record {
         load_secret_audit(&mut tx, &config.tenant_id, record)?;
+        load_release_audit(&mut tx, &config.tenant_id, record)?;
     }
     tx.commit().map_err(|_| "DATABASE_UNAVAILABLE")?;
     Ok(record)
@@ -959,6 +1375,28 @@ fn process_one(
     let approvals = load_approval_manifest(client, config, keys, &record)?;
 
     for _ in 0..4 {
+        if managed_merge_receipt::selected(&record) && record.admission_status == "COMPLETED" {
+            record.merge_context = Some(managed_merge_receipt::verify_metadata(
+                &record,
+                config
+                    .github_managed_merge
+                    .as_ref()
+                    .ok_or("MANAGED_MERGE_SOURCE_PROFILE_REQUIRED")?,
+                &evidence,
+            )?);
+        }
+        if record.intent["action_type"] == "code.release" && record.admission_status == "COMPLETED"
+        {
+            record.release_context = Some(verify_release_evidence_metadata(
+                &record,
+                config
+                    .github_release
+                    .as_ref()
+                    .ok_or("RELEASE_SOURCE_PROFILE_REQUIRED")?,
+                &evidence,
+            )?);
+        }
+
         if record.intent["action_type"] == "secret.read" && record.admission_status == "COMPLETED" {
             let (roots, p256) = keys
                 .secret_configuration_trust
@@ -1287,10 +1725,36 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn legacy_receipt_worker_does_not_consume_generic_or_unknown_action_versions() {
+        assert!(legacy_receipt_schema_supported(
+            &json!({"action_type":"local.conformance"})
+        ));
+        assert!(legacy_receipt_schema_supported(
+            &json!({"schema_version":"1.0"})
+        ));
+        assert!(!legacy_receipt_schema_supported(
+            &json!({"schema_version":"2.0"})
+        ));
+        assert!(!legacy_receipt_schema_supported(
+            &json!({"schema_version":"3.0"})
+        ));
+        assert!(!legacy_receipt_schema_supported(
+            &json!({"schema_version":2})
+        ));
+    }
+
     fn record(status: &str, admission: &str, result: Value) -> PendingReceipt {
         let digest = format!("sha256:{}", "a".repeat(64));
         let delegation_digest = format!("sha256:{}", "b".repeat(64));
         PendingReceipt {
+            merge_audit: None,
+            merge_context: None,
+            release_audit: None,
+            release_context: None,
+            dispatch_consumed_at: None,
+            dispatch_completed_at: None,
+            dispatch_expires_at: None,
             secret_configuration: None,
             secret_audit: None,
             secret_wait: false,
@@ -1486,6 +1950,8 @@ mod tests {
         };
         Configuration {
             application_secret_configuration_trust_path: None,
+            github_release: None,
+            github_managed_merge: None,
             runtime_dsn: "unused".into(),
             tenant_id: "tenant-a".into(),
             issuer: "receipt-issuer".into(),
@@ -1534,6 +2000,291 @@ mod tests {
         record
     }
 
+    fn postgres_unknown_drift_record() -> PendingReceipt {
+        let mut rec = valid_record(
+            "OUTCOME_UNKNOWN",
+            json!({
+                "target":"postgres","action_id":"action-1","execution_status":"OutcomeUnknown",
+                "reconciliation_status":"DriftDetected","reason_code":"DRIFT_DETECTED",
+                "desired_state_digest":"sha256:8378282e33e9c785a309c86916a7c16d9de653498b3ace065340bc66989a00e7",
+                "observed_state_digest":format!("sha256:{}","d".repeat(64))
+            }),
+        );
+        rec.adapter_id = "postgres-destructive".into();
+        rec.adapter_version = "1.0".into();
+        rec.intent["action_type"] = json!("database.write");
+        rec.intent["normalizer_id"] = json!("postgres-destructive-sql");
+        rec.intent["normalizer_version"] = json!("1.0");
+        rec.intent["resource"] = json!({"provider":"postgres","type":"database_table","schema":"app","table":"sessions","id":"app.sessions","database":"disposable","environment":"sandbox"});
+        rec.intent["parameters"] = json!({"operation":"delete_rows"});
+        let now = Utc::now();
+        rec.dispatch_consumed_at = Some(now - chrono::Duration::seconds(5));
+        rec.dispatch_completed_at = Some(now - chrono::Duration::seconds(1));
+        rec.dispatch_expires_at = Some(now + chrono::Duration::seconds(30));
+        rec.action_digest =
+            object_digest("action-intent", &canonicalize_value(&rec.intent).unwrap()).unwrap();
+        rec.decision_envelope["payload"]["action_digest"] = json!(rec.action_digest);
+        rec.decision_digest = raw_digest(&canonicalize_value(&rec.decision_envelope).unwrap());
+        rec
+    }
+
+    #[test]
+    fn postgres_unknown_preserves_actual_drift_without_success_assurance() {
+        let rec = postgres_unknown_drift_record();
+        assert_eq!(reconciliation_status(&rec), "DRIFT_DETECTED");
+        let payload = build_payload(&rec, &config(), Utc::now()).unwrap();
+        assert_eq!(payload["execution_status"], "OUTCOME_UNKNOWN");
+        assert_eq!(payload["actual_capability"], "L3");
+        assert_eq!(payload["assurance"], "MANAGED_EXECUTION");
+        assert_eq!(
+            payload["post_state"]["digest"],
+            rec.result["observed_state_digest"]
+        );
+        assert!(
+            payload["reason_codes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("DRIFT_DETECTED"))
+        );
+    }
+
+    #[test]
+    fn postgres_unknown_requires_original_action_and_adapter_binding() {
+        for field in [
+            "adapter",
+            "version",
+            "normalizer",
+            "normalizer-version",
+            "provider",
+            "resource-type",
+            "action",
+            "principal",
+        ] {
+            let mut rec = postgres_unknown_drift_record();
+            match field {
+                "adapter" => rec.adapter_id = "other".into(),
+                "version" => rec.adapter_version = "2.0".into(),
+                "normalizer" => rec.intent["normalizer_id"] = json!("local-conformance"),
+                "normalizer-version" => rec.intent["normalizer_version"] = json!("2.0"),
+                "provider" => rec.intent["resource"]["provider"] = json!("other"),
+                "resource-type" => rec.intent["resource"]["type"] = json!("other"),
+                "action" => rec.intent["action_id"] = json!("other"),
+                _ => rec.intent["principal_id"] = json!("other"),
+            }
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{field}");
+            assert!(post_state(&rec).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn postgres_unknown_rejects_missing_changed_or_equal_observations() {
+        for field in [
+            "missing",
+            "wrong-desired",
+            "equal",
+            "malformed",
+            "action",
+            "extra",
+            "reason",
+        ] {
+            let mut rec = postgres_unknown_drift_record();
+            match field {
+                "missing" => {
+                    rec.result
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("observed_state_digest");
+                }
+                "wrong-desired" => {
+                    rec.result["desired_state_digest"] = json!(format!("sha256:{}", "e".repeat(64)))
+                }
+                "equal" => {
+                    rec.result["observed_state_digest"] = rec.result["desired_state_digest"].clone()
+                }
+                "malformed" => rec.result["observed_state_digest"] = json!("SHA256:bad"),
+                "action" => rec.result["action_id"] = json!("other"),
+                "extra" => rec.result["caller_claim"] = json!(true),
+                _ => rec.result["reason_code"] = json!("NONE"),
+            }
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{field}");
+            assert!(post_state(&rec).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn postgres_unknown_never_promotes_selected_success_or_other_terminal_status() {
+        for field in [
+            "verified",
+            "execution",
+            "target",
+            "failed",
+            "consumed",
+            "not-started",
+        ] {
+            let mut rec = postgres_unknown_drift_record();
+            match field {
+                "verified" => rec.result["reconciliation_status"] = json!("VERIFIED"),
+                "execution" => rec.result["execution_status"] = json!("FAILED"),
+                "target" => rec.result["target"] = json!("cloud-run"),
+                "failed" => rec.admission_status = "FAILED".into(),
+                "consumed" => rec.admission_status = "CONSUMED".into(),
+                _ => rec.admission_status = "NOT_STARTED".into(),
+            }
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{field}");
+            assert!(post_state(&rec).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn postgres_unknown_requires_original_consumed_attempt_and_ordered_times() {
+        for field in [
+            "consumed",
+            "completed",
+            "expires",
+            "order",
+            "expired-admission",
+        ] {
+            let mut rec = postgres_unknown_drift_record();
+            match field {
+                "consumed" => rec.dispatch_consumed_at = None,
+                "completed" => rec.dispatch_completed_at = None,
+                "expires" => rec.dispatch_expires_at = None,
+                "order" => {
+                    rec.dispatch_completed_at = rec
+                        .dispatch_consumed_at
+                        .map(|t| t - chrono::Duration::seconds(1))
+                }
+                _ => rec.dispatch_expires_at = rec.dispatch_consumed_at,
+            }
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{field}");
+            assert!(post_state(&rec).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn postgres_unknown_late_observation_remains_drift_and_never_permission() {
+        let mut rec = postgres_unknown_drift_record();
+        rec.dispatch_expires_at = rec
+            .dispatch_consumed_at
+            .map(|t| t + chrono::Duration::seconds(1));
+        assert_eq!(reconciliation_status(&rec), "DRIFT_DETECTED");
+        let value = build_payload(&rec, &config(), Utc::now()).unwrap();
+        assert_eq!(value["execution_status"], "OUTCOME_UNKNOWN");
+        assert_eq!(value["actual_capability"], "L3");
+        assert!(value.get("post_state").is_some());
+    }
+
+    #[test]
+    fn postgres_unknown_requires_the_exact_known_operation_postcondition() {
+        let mut rec = postgres_unknown_drift_record();
+        rec.intent["parameters"]["operation"] = json!("drop_table");
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        rec.result["desired_state_digest"] =
+            json!(raw_digest(b"veraxiv:postgres:table-absent:v1\0"));
+        assert_eq!(reconciliation_status(&rec), "DRIFT_DETECTED");
+        rec.intent["parameters"]["operation"] = json!("caller-selected-operation");
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        assert!(post_state(&rec).is_none());
+    }
+
+    fn azure_observation_record() -> PendingReceipt {
+        let f: Value = serde_json::from_str(include_str!(
+            "../../fixtures/azure-publication-observation.json"
+        ))
+        .unwrap();
+        let projected =
+            veraxiv_execution::azure_publication::reconcile(&f["action"], &f["result"], Utc::now())
+                .unwrap();
+        let mut rec = valid_record("COMPLETED", projected);
+        rec.intent = f["action"].clone();
+        let at = |text: &str| {
+            DateTime::parse_from_rfc3339(text)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        rec.dispatch_consumed_at = Some(at("2026-10-15T12:00:00.500Z"));
+        rec.dispatch_completed_at = Some(at("2026-10-15T12:00:02Z"));
+        rec.dispatch_expires_at = Some(at("2026-10-15T12:00:10Z"));
+        rec.adapter_id = "azure-blob-publish".into();
+        rec.adapter_version = "1.0".into();
+        rec.action_digest =
+            object_digest("action-intent", &canonicalize_value(&rec.intent).unwrap()).unwrap();
+        rec.decision_envelope["payload"]["action_digest"] = json!(rec.action_digest);
+        rec.decision_digest = raw_digest(&canonicalize_value(&rec.decision_envelope).unwrap());
+        rec
+    }
+    #[test]
+    fn azure_observation_receipt_uses_revalidated_native_blob_state() {
+        let rec = azure_observation_record();
+        assert_eq!(reconciliation_status(&rec), "VERIFIED");
+        assert_eq!(
+            post_state(&rec),
+            Some((
+                rec.result["resource_id"].as_str().unwrap().into(),
+                rec.result["observed_state_digest"].as_str().unwrap().into()
+            ))
+        );
+        let payload = build_payload(&rec, &config(), Utc::now()).unwrap();
+        assert_eq!(payload["actual_capability"], "L4");
+        assert_eq!(payload["reconciliation_status"], "VERIFIED");
+    }
+    #[test]
+    fn azure_observation_receipt_refuses_generic_verified_flags_without_readback() {
+        let mut rec = azure_observation_record();
+        rec.result = json!({"reconciled":true,"reconciliation_status":"VERIFIED","observed_state_digest":format!("sha256:{}","a".repeat(64))});
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        assert!(post_state(&rec).is_none());
+        assert_eq!(
+            build_payload(&rec, &config(), Utc::now()).unwrap()["actual_capability"],
+            "L3"
+        );
+    }
+    #[test]
+    fn azure_observation_receipt_refuses_altered_projection_or_raw_provider_target() {
+        for field in [
+            "observed_state_digest",
+            "resource_id",
+            "reconciliation_status",
+        ] {
+            let mut rec = azure_observation_record();
+            rec.result[field] = json!("changed");
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+            assert!(post_state(&rec).is_none());
+        }
+        let mut rec = azure_observation_record();
+        rec.result["provider_result"]["target"]["Container"] = json!("other-artifacts");
+        assert!(checked_azure_observation(&rec).is_none());
+    }
+    #[test]
+    fn azure_observation_receipt_never_upgrades_unknown_failed_or_missing_dispatch() {
+        for status in ["FAILED", "OUTCOME_UNKNOWN"] {
+            let mut rec = azure_observation_record();
+            rec.admission_status = status.into();
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+            assert!(post_state(&rec).is_none());
+        }
+        let mut rec = azure_observation_record();
+        rec.dispatch_consumed_at = None;
+        assert!(checked_azure_observation(&rec).is_none());
+    }
+    #[test]
+    fn azure_observation_receipt_requires_observation_within_consumed_dispatch_window() {
+        let at = |text: &str| {
+            DateTime::parse_from_rfc3339(text)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let mut rec = azure_observation_record();
+        rec.dispatch_consumed_at = Some(at("2026-10-15T12:00:01.500Z"));
+        assert!(checked_azure_observation(&rec).is_none());
+        let mut rec = azure_observation_record();
+        rec.dispatch_completed_at = Some(at("2026-10-15T12:00:00.750Z"));
+        assert!(checked_azure_observation(&rec).is_none());
+        let mut rec = azure_observation_record();
+        rec.dispatch_expires_at = Some(at("2026-10-15T12:00:00.750Z"));
+        assert!(checked_azure_observation(&rec).is_none());
+    }
+
     #[test]
     fn terminal_success_is_reported_executed_and_reconciled_only_with_observation() {
         let rec = record(
@@ -1554,6 +2305,46 @@ mod tests {
             let rec = record("NOT_ISSUED", status, json!({"reconciled":true}));
             assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
         }
+    }
+
+    #[test]
+    fn deletion_verification_cannot_be_selected_by_a_stored_status_or_digest() {
+        let mut rec = record(
+            "NOT_ISSUED",
+            "COMPLETED",
+            json!({"target":"cloud-run-delete","reconciliation_status":"VERIFIED","reconciled":true,"observed_state_digest":format!("sha256:{}","a".repeat(64))}),
+        );
+        rec.intent["action_type"] = json!("cloud.resource.delete");
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        assert!(post_state(&rec).is_none());
+    }
+
+    #[test]
+    fn creation_verification_cannot_be_selected_by_a_stored_status_or_digest() {
+        let mut rec = record(
+            "NOT_ISSUED",
+            "COMPLETED",
+            json!({"target":"cloud-run-create","reconciliation_status":"VERIFIED","reconciled":true,"observed_state_digest":format!("sha256:{}","a".repeat(64))}),
+        );
+        rec.intent["action_type"] = json!("deploy.create");
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        assert!(post_state(&rec).is_none());
+    }
+
+    #[test]
+    fn cloud_run_readback_requires_revision_and_digest() {
+        let good = record(
+            "NOT_ISSUED",
+            "COMPLETED",
+            json!({"target":"cloud-run","provider_result":{"revision":"api-1","image_digest":format!("sha256:{}","d".repeat(64))}}),
+        );
+        let bad = record(
+            "NOT_ISSUED",
+            "COMPLETED",
+            json!({"target":"cloud-run","provider_result":{"revision":"api-1"}}),
+        );
+        assert_eq!(reconciliation_status(&good), "VERIFIED");
+        assert_eq!(reconciliation_status(&bad), "NOT_STARTED");
     }
 
     #[test]
@@ -1829,5 +2620,246 @@ mod tests {
         fs::remove_file(&alias).unwrap();
         fs::hard_link(&path, &alias).unwrap();
         assert!(secure_read(&path, 32).is_err());
+    }
+
+    // Receipt projection fixtures use real evidence signatures. Original human
+    // approval/native dispatch remains the separate full workflow qualification.
+    fn release_record() -> (PendingReceipt, ReleaseReceiptProfile, Vec<Value>) {
+        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let mut rec = valid_record("COMPLETED", json!({}));
+        let mut action: Value = serde_json::from_str(include_str!(
+            "../../../../tests/product/fixtures/github-new-release-intent.json"
+        ))
+        .unwrap();
+        action["action_id"] = json!(rec.action_id);
+        action["principal_id"] = json!(rec.principal_id);
+        action["agent_id"] = json!(rec.agent_id);
+        action["agent_instance_id"] = json!(rec.instance_id);
+        rec.intent = action;
+        rec.action_digest =
+            object_digest("action-intent", &canonicalize_value(&rec.intent).unwrap()).unwrap();
+        rec.decision_envelope["payload"]["action_digest"] = json!(rec.action_digest);
+        rec.decision_envelope["payload"]["expires_at"] = json!("2026-10-15T12:00:20.000Z");
+        rec.adapter_id = "github-new-release-tag".into();
+        rec.adapter_version = "1.0".into();
+        rec.decision_envelope["payload"]["risk_tier"] = json!("R4");
+        rec.decision_envelope["payload"]["outcome"] = json!("ALLOW");
+        rec.dispatch_consumed_at = Some(at("2026-10-15T12:00:00.500Z"));
+        rec.dispatch_completed_at = Some(at("2026-10-15T12:00:05.000Z"));
+        rec.dispatch_expires_at = Some(at("2026-10-15T12:00:20.000Z"));
+        let observation = json!({"source":"github.git-ref.v2","operation":"CREATE_NEW_RELEASE_TAG","repository":"veraxiv/platform","repository_id":"12345","repository_node_id":"R_fixture12345","ref":"refs/tags/v1.2.3","commit_sha":rec.intent["parameters"]["expected_merge_commit"],"observed_at":"2026-10-15T12:00:04.000Z"});
+        rec.result = veraxiv_execution::github_release_reconciliation::reconcile(
+            &rec.intent,
+            &observation,
+            veraxiv_execution::github_release_reconciliation::RecordedAttempt::ResponseConfirmed {
+                confirmed_at: at("2026-10-15T12:00:03.000Z"),
+            },
+            rec.dispatch_completed_at.unwrap(),
+        )
+        .unwrap()
+        .value()
+        .clone();
+        rec.result["attempt"] = json!({"sent_at":"2026-10-15T12:00:02.000Z","confirmed_at":"2026-10-15T12:00:03.000Z","writer_uid":21036,"observer_uid":21038});
+        let proposal = format!("sha256:{}", "f".repeat(64));
+        let evidence_id = veraxiv_execution::github_release_evidence::evidence_id(
+            "tenant-a",
+            &rec.action_id,
+            &proposal,
+        )
+        .unwrap();
+        let payload = json!({"schema_version":"1.0","kind":"evidence-record","tenant_id":"tenant-a","issuer":"release-issuer","key_id":"release-key","algorithm":"Ed25519","issued_at":"2026-10-15T12:00:00.100Z","evidence_id":evidence_id,"type":"release.readiness","source_id":"release-source","collector_identity":"release-collector","trust_class":"first_party_observed","observed_at":"2026-10-15T12:00:00.000Z","collected_at":"2026-10-15T12:00:00.100Z","expires_at":"2026-10-15T12:00:30.000Z","content_digest":format!("sha256:{}","d".repeat(64)),"object_ref":"encrypted-owned-fixture","related_actions":[rec.action_id],"related_tasks":["VRX-814"],"related_artifacts":rec.intent["artifact_refs"]});
+        let secret = SigningKey::from_bytes(&[121; 32]);
+        let key = TrustedKey {
+            tenant_id: "tenant-a".into(),
+            issuer: "release-issuer".into(),
+            kind: "evidence-record".into(),
+            key_id: "release-key".into(),
+            algorithm: Algorithm::Ed25519,
+            public_key: secret.verifying_key().to_bytes().to_vec(),
+            not_before: at("2026-10-14T00:00:00Z"),
+            not_after: at("2026-10-17T00:00:00Z"),
+            retired_at: None,
+            invalid_from: None,
+            entire_history_invalid: false,
+        };
+        let signer = LocalSigner::new(LocalSecret::Ed25519(secret), key.clone(), false).unwrap();
+        let bytes = signer
+            .sign(
+                &canonicalize_value(&payload).unwrap(),
+                at("2026-10-15T12:00:00.100Z"),
+            )
+            .unwrap();
+        verify_envelope(&bytes, "evidence-record", "tenant-a", &[key], false).unwrap();
+        let envelope = veraxiv_crypto::parse(&bytes).unwrap();
+        rec.release_audit = Some(
+            json!({"tenant_id":"tenant-a","authorization_id":rec.authorization_id,"evidence_id":evidence_id,"proposal_digest":proposal,"content_digest":payload["content_digest"],"record_digest":object_digest("evidence-record",&canonicalize_value(&payload).unwrap()).unwrap(),"read_at":"2026-10-15T12:00:01.000Z"}),
+        );
+        let profile = ReleaseReceiptProfile {
+            source: veraxiv_execution::github_release_evidence::Source {
+                issuer: "release-issuer".into(),
+                key_id: "release-key".into(),
+                source_id: "release-source".into(),
+                collector_identity: "release-collector".into(),
+                maximum_ttl_seconds: 60,
+            },
+            writer_uid: 21036,
+            observer_uid: 21038,
+        };
+        let records = vec![envelope];
+        rec.decision_envelope["payload"]["evidence_root"] =
+            json!(veraxiv_crypto::evidence_envelope_root(&records).unwrap());
+        rec.decision_digest = raw_digest(&canonicalize_value(&rec.decision_envelope).unwrap());
+        rec.release_context =
+            Some(verify_release_evidence_metadata(&rec, &profile, &records).unwrap());
+        (rec, profile, records)
+    }
+    #[test]
+    fn release_receipt_requires_source_audit_signed_metadata_and_recomputed_observation() {
+        let (rec, _, _) = release_record();
+        assert_eq!(reconciliation_status(&rec), "VERIFIED");
+        assert!(post_state(&rec).is_some());
+        let payload = build_payload(&rec, &config(), Utc::now()).unwrap();
+        assert_eq!(payload["actual_capability"], "L4");
+    }
+    #[test]
+    fn release_receipt_never_promotes_unknown_or_failed_attempt_from_matching_state() {
+        for status in ["OUTCOME_UNKNOWN", "FAILED"] {
+            let (mut rec, _, _) = release_record();
+            rec.admission_status = status.into();
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+            assert!(post_state(&rec).is_none());
+            let payload = build_payload(&rec, &config(), Utc::now()).unwrap();
+            assert_eq!(payload["actual_capability"], "L3");
+        }
+    }
+    #[test]
+    fn release_receipt_verification_flag_alone_or_changed_target_cannot_qualify() {
+        let (mut rec, _, _) = release_record();
+        rec.result = json!({"target":"github-new-release-tag","reconciliation_status":"VERIFIED","observed_state_digest":format!("sha256:{}","a".repeat(64))});
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+        assert!(post_state(&rec).is_none());
+        for path in [
+            "/observation/repository_node_id",
+            "/observation/commit_sha",
+            "/observed_state_digest",
+            "/attempt/writer_uid",
+        ] {
+            let (mut rec, _, _) = release_record();
+            *rec.result.pointer_mut(path).unwrap() = json!("other");
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{path}");
+            assert!(post_state(&rec).is_none());
+        }
+    }
+    #[test]
+    fn release_receipt_source_or_custody_mismatch_cannot_satisfy_manifest() {
+        for field in [
+            "evidence_id",
+            "content_digest",
+            "record_digest",
+            "proposal_digest",
+            "authorization_id",
+        ] {
+            let (mut rec, p, records) = release_record();
+            rec.release_audit.as_mut().unwrap()[field] = json!("other");
+            assert!(
+                verify_release_evidence_metadata(&rec, &p, &records).is_err(),
+                "{field}"
+            );
+        }
+        let (rec, mut p, records) = release_record();
+        p.source.collector_identity = "other".into();
+        assert!(verify_release_evidence_metadata(&rec, &p, &records).is_err());
+        let (rec, p, _) = release_record();
+        assert!(verify_release_evidence_metadata(&rec, &p, &[]).is_err());
+    }
+    #[test]
+    fn release_receipt_historical_verification_does_not_renew_or_require_a_current_effect_window() {
+        let (rec, _, _) = release_record();
+        let later = DateTime::parse_from_rfc3339("2026-10-16T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let payload = build_payload(&rec, &config(), later).unwrap();
+        assert_eq!(payload["actual_capability"], "L4");
+        let (mut rec, _, _) = release_record();
+        rec.dispatch_completed_at = Some(
+            DateTime::parse_from_rfc3339("2026-10-15T12:01:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
+        assert_eq!(reconciliation_status(&rec), "INDETERMINATE");
+    }
+    #[test]
+    fn release_receipt_confirmation_after_admission_or_decision_expiry_is_not_verified() {
+        for field in ["admission", "decision", "attempt"] {
+            let (mut rec, _, _) = release_record();
+            match field {
+                "admission" => {
+                    rec.dispatch_expires_at = Some(
+                        DateTime::parse_from_rfc3339("2026-10-15T12:00:03Z")
+                            .unwrap()
+                            .with_timezone(&Utc),
+                    )
+                }
+                "decision" => {
+                    rec.decision_envelope["payload"]["expires_at"] =
+                        json!("2026-10-15T12:00:03.000Z")
+                }
+                _ => rec.result["attempt"]["confirmed_at"] = json!("2026-10-15T12:00:06.000Z"),
+            };
+            assert_eq!(reconciliation_status(&rec), "INDETERMINATE", "{field}");
+            assert!(post_state(&rec).is_none());
+        }
+    }
+
+    #[test]
+    fn release_receipt_source_metadata_and_independent_peer_context_are_required() {
+        let (mut rec, _, _) = release_record();
+        rec.release_context = None;
+        assert_eq!(
+            build_payload(&rec, &config(), Utc::now()).err(),
+            Some("RELEASE_SOURCE_EVIDENCE_REQUIRED")
+        );
+        for field in ["risk", "source-class", "peer"] {
+            let (mut rec, p, mut records) = release_record();
+            match field {
+                "risk" => rec.decision_envelope["payload"]["risk_tier"] = json!("R1"),
+                "source-class" => records[0]["payload"]["trust_class"] = json!("agent_asserted"),
+                _ => rec.result["attempt"]["observer_uid"] = json!(21036),
+            };
+            if field == "peer" {
+                assert_eq!(reconciliation_status(&rec), "INDETERMINATE")
+            } else {
+                assert!(verify_release_evidence_metadata(&rec, &p, &records).is_err())
+            }
+        }
+    }
+    #[test]
+    fn release_receipt_records_drift_as_observed_state_without_verified_assurance() {
+        let (mut rec, _, _) = release_record();
+        let mut observation = rec.result["observation"].clone();
+        observation["commit_sha"] = json!("e".repeat(40));
+        let attempt = rec.result["attempt"].clone();
+        rec.result = veraxiv_execution::github_release_reconciliation::reconcile(
+            &rec.intent,
+            &observation,
+            veraxiv_execution::github_release_reconciliation::RecordedAttempt::ResponseConfirmed {
+                confirmed_at: release_time(&attempt["confirmed_at"]).unwrap(),
+            },
+            rec.dispatch_completed_at.unwrap(),
+        )
+        .unwrap()
+        .value()
+        .clone();
+        rec.result["attempt"] = attempt;
+        assert_eq!(reconciliation_status(&rec), "DRIFT_DETECTED");
+        assert!(post_state(&rec).is_some());
+        let payload = build_payload(&rec, &config(), Utc::now()).unwrap();
+        assert_eq!(payload["actual_capability"], "L3");
+        assert!(
+            payload["reason_codes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("DRIFT_DETECTED"))
+        );
     }
 }

@@ -7,6 +7,7 @@ const ROUTES: ReadonlyArray<readonly [RegExp, string, string]> = [
   [/^\/v1\/actions\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/events$/, "GET", "action.events.read"],
   [/^\/v1\/actions\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/review-context$/, "GET", "action.review.read"],
   [/^\/v1\/actions\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/notification-history$/, "GET", "action.notification.history.read"],
+  [/^\/v1\/actions\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/collect-cloud-run-state$/, "POST", "evidence.cloudrun.collect"],
   [/^\/v1\/actions\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, "GET", "action.state.read"],
   [/^\/v1\/approvals(?:\/.*)?$/, "", "approval.workflow"],
   [/^\/v1\/incidents(?:\/.*)?$/, "", "incident.workflow"],
@@ -21,6 +22,9 @@ const ROUTES: ReadonlyArray<readonly [RegExp, string, string]> = [
   [/^\/v1\/fleet\/privacy-policy$/, "GET", "fleet.privacy.read"],
   [/^\/v1\/observability\/lifecycle$/, "GET", "observability.lifecycle.read"],
 ];
+export function isControlTelemetryEvent(value: unknown): value is string {
+  return typeof value === 'string' && (value === 'control.http.request' || ROUTES.some(([, , event]) => event === value));
+}
 const safeTenant = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const nanos = () => (BigInt(Date.now()) * 1_000_000n).toString();
 const hex = (size: number) => randomBytes(size).toString("hex");
@@ -45,8 +49,12 @@ export class ControlTelemetry implements ControlTelemetrySink {
 
   record(input: ControlTelemetryRecord) {
     if (this.queue.length >= 256) { this.dropped += 1; return; }
-    const tenantId = input.tenantId && safeTenant.test(input.tenantId) ? input.tenantId : undefined;
-    this.queue.push(Object.freeze({ ...input, ...(tenantId ? { tenantId } : {}) }));
+    const tenantId = typeof input.tenantId === 'string' && !/[\r\n]/.test(input.tenantId) && safeTenant.test(input.tenantId) ? input.tenantId : undefined;
+    // Construct a closed record: an invalid tenant or unexpected property must
+    // never survive via object spread into telemetry exporters.
+    this.queue.push(Object.freeze({ event: input.event, requestId: input.requestId, traceId: input.traceId, spanId: input.spanId,
+      ...(tenantId ? { tenantId } : {}), status: input.status, durationMs: input.durationMs,
+      startedAtNs: input.startedAtNs, endedAtNs: input.endedAtNs }));
     if (this.queue.length >= 32) void this.flush();
     else if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, 1000);
   }

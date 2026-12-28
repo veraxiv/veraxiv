@@ -1,11 +1,18 @@
+import { deliveryStoreTransaction, type DeliveryCapture } from "./delivery-store-transaction.js";
+import {normalizeGitHubMerge} from './github-merge-normalization.js';
+import {normalizeGitHubReleaseTag} from './github-release-normalization.js';
+import {normalizeAzurePublication} from './azure-publication-normalization.js';
 import {rejectDuplicateJsonKeys} from "./strict-json.js";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {IdentityTransportError, queryIdentity, queryGateway} from "./identity-transport.js";
 import {PostgresOperationalStore} from "./operational-postgres-store.js";
 import {normalizePostgres} from './postgres-normalization.js';
+import {normalizeKubernetes} from './kubernetes-normalization.js';
 import {normalizeApplicationSecret} from './application-secret-normalization.js';
 import {readApplicationSecret} from './application-secret-read.js';
+import {normalizeCloudRunCreation} from './cloudrun-creation-normalization.js';
+import {normalizeCloudRunDeletion} from './cloudrun-deletion-normalization.js';
 import type { EvidenceRecord } from "./evidence.js";
 import type { IncomingMessage } from "node:http";
 import type { Pool } from "pg";
@@ -125,7 +132,7 @@ function responseFor(row: { tenant_id: string; action_id: string; version: numbe
 }
 
 export class ActionProposalStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly proposalCapture?: DeliveryCapture) {}
 
   async listConsoleStatus(tenantId: string, limit = 100, after:string|null=null, byId=false): Promise<readonly ConsoleProposalStatus[]> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) throw new ActionProposalError("INVALID_TENANT_CONTEXT", 400);
@@ -215,37 +222,33 @@ export class ActionProposalStore {
 
   async propose(identity: IdentityProjection, proposal: Proposal, canonicalIntent: Buffer): Promise<OperationResponse> {
     const digest = `sha256:${createHash("sha256").update(canonicalIntent).digest("hex")}`;
-    const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('veraxiv.tenant_id',$1,true)", [identity.tenant_id]);
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`action-proposal:${identity.tenant_id}:${identity.principal_id}:${proposal.idempotency_key}`]);
-      const prior = await client.query<{ action_id: string; request_digest: string; version: number }>(
-        "SELECT p.action_id,p.request_digest,s.version FROM vrx_control.action_proposals p JOIN vrx_control.action_proposal_state s USING(tenant_id,action_id) WHERE p.tenant_id=$1 AND p.principal_id=$2 AND p.idempotency_key=$3",
-        [identity.tenant_id, identity.principal_id, proposal.idempotency_key],
-      );
-      if (prior.rows[0]) {
-        if (prior.rows[0].request_digest !== digest) throw new ActionProposalError("IDEMPOTENCY_CONFLICT", 409);
-        await client.query("COMMIT");
-        return responseFor({ tenant_id: identity.tenant_id, action_id: prior.rows[0].action_id, version: Number(prior.rows[0].version) });
-      }
-      const actionId = randomUUID();
-      const eventId = randomUUID();
-      await client.query(
-        "INSERT INTO vrx_control.action_proposals(tenant_id,action_id,principal_id,idempotency_key,request_digest,intent,identity_projection) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",
-        [identity.tenant_id, actionId, identity.principal_id, proposal.idempotency_key, digest, canonicalIntent.toString("utf8"), JSON.stringify(identity)],
-      );
-      await client.query("INSERT INTO vrx_control.action_proposal_state(tenant_id,action_id,lifecycle,authorization_outcome,execution,reconciliation) VALUES($1,$2,'PROPOSED','EVALUATING','NOT_STARTED','NOT_STARTED')", [identity.tenant_id, actionId]);
-      await client.query("INSERT INTO vrx_control.action_proposal_events(tenant_id,event_id,action_id,action_version,event_type,payload) VALUES($1,$2,$3,1,'action.proposed',$4::jsonb)",
-        [identity.tenant_id, eventId, actionId, JSON.stringify({ request_digest: digest, principal_id: identity.principal_id })]);
-      await client.query("INSERT INTO vrx_control.action_proposal_outbox(tenant_id,event_id,action_id) VALUES($1,$2,$3)", [identity.tenant_id, eventId, actionId]);
-      await client.query("COMMIT");
-      return responseFor({ tenant_id: identity.tenant_id, action_id: actionId, version: 1 });
+      return await deliveryStoreTransaction(this.pool, identity.tenant_id, async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`action-proposal:${identity.tenant_id}:${identity.principal_id}:${proposal.idempotency_key}`]);
+        const prior = await client.query<{ action_id: string; request_digest: string; version: number }>(
+          "SELECT p.action_id,p.request_digest,s.version FROM vrx_control.action_proposals p JOIN vrx_control.action_proposal_state s USING(tenant_id,action_id) WHERE p.tenant_id=$1 AND p.principal_id=$2 AND p.idempotency_key=$3",
+          [identity.tenant_id, identity.principal_id, proposal.idempotency_key],
+        );
+        if (prior.rows[0]) {
+          if (prior.rows[0].request_digest !== digest) throw new ActionProposalError("IDEMPOTENCY_CONFLICT", 409);
+          return responseFor({ tenant_id: identity.tenant_id, action_id: prior.rows[0].action_id, version: Number(prior.rows[0].version) });
+        }
+        const actionId = randomUUID();
+        const eventId = randomUUID();
+        await client.query(
+          "INSERT INTO vrx_control.action_proposals(tenant_id,action_id,principal_id,idempotency_key,request_digest,intent,identity_projection) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",
+          [identity.tenant_id, actionId, identity.principal_id, proposal.idempotency_key, digest, canonicalIntent.toString("utf8"), JSON.stringify(identity)],
+        );
+        await client.query("INSERT INTO vrx_control.action_proposal_state(tenant_id,action_id,lifecycle,authorization_outcome,execution,reconciliation) VALUES($1,$2,'PROPOSED','EVALUATING','NOT_STARTED','NOT_STARTED')", [identity.tenant_id, actionId]);
+        await client.query("INSERT INTO vrx_control.action_proposal_events(tenant_id,event_id,action_id,action_version,event_type,payload) VALUES($1,$2,$3,1,'action.proposed',$4::jsonb)",
+          [identity.tenant_id, eventId, actionId, JSON.stringify({ request_digest: digest, principal_id: identity.principal_id })]);
+        await client.query("INSERT INTO vrx_control.action_proposal_outbox(tenant_id,event_id,action_id) VALUES($1,$2,$3)", [identity.tenant_id, eventId, actionId]);
+        return responseFor({ tenant_id: identity.tenant_id, action_id: actionId, version: 1 });
+      }, this.proposalCapture);
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
       if (error instanceof ActionProposalError) throw error;
       throw new ActionProposalError("ACTION_PROPOSAL_UNAVAILABLE", 503);
-    } finally { client.release(); }
+    }
   }
 
   /** Claim work without granting authorization. Expired leases are reclaimed under row locks. */
@@ -529,8 +532,14 @@ export class ActionProposalService {
   constructor(private readonly store: ActionProposalStore, private readonly identitySocket: string, private readonly validator: string, private readonly evaluationSocket?: string) {}
 
   normalizePostgres(request:IncomingMessage){return normalizePostgres(request,this.evaluationSocket,this.validator);}
+  normalizeGitHubMerge(request:IncomingMessage){return normalizeGitHubMerge(request,this.evaluationSocket,this.validator);}
+  normalizeGitHubReleaseTag(request:IncomingMessage){return normalizeGitHubReleaseTag(request,this.evaluationSocket,this.validator);}
+  normalizeAzurePublication(request:IncomingMessage){return normalizeAzurePublication(request,this.evaluationSocket,this.validator);}
   normalizeApplicationSecret(request:IncomingMessage){return normalizeApplicationSecret(request,this.evaluationSocket,this.validator);}
   readApplicationSecret(request:IncomingMessage,actionId:string,signal:AbortSignal){return readApplicationSecret(request,actionId,this.evaluationSocket,this.validator,signal);}
+  normalizeCloudRunCreation(request:IncomingMessage){return normalizeCloudRunCreation(request,this.evaluationSocket,this.validator);}
+  normalizeCloudRunDeletion(request:IncomingMessage){return normalizeCloudRunDeletion(request,this.evaluationSocket,this.validator);}
+  normalizeKubernetes(request:IncomingMessage){return normalizeKubernetes(request,this.evaluationSocket,this.validator);}
 
   async listConsoleStatus(actor: TrustedControlContext): Promise<readonly ConsoleProposalStatus[]> {
     if (!actor || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actor.tenantId) || !actor.roles.has("console_reader")) {
@@ -653,6 +662,15 @@ export class ActionProposalService {
     return this.forwardEvaluation(request, actionId, "evaluate", body);
   }
 
+  /** Request an actual provider observation. Rust owns collection, signing and trust. */
+  async collectCloudRunState(request: IncomingMessage, actionId: string): Promise<Readonly<{ status: number; body: Readonly<Record<string, unknown>> }>> {
+    if (request.headers["content-length"] && request.headers["content-length"] !== "0" || request.headers["transfer-encoding"]) {
+      throw new ActionProposalError("UNEXPECTED_BODY", 400);
+    }
+    if (new URL(request.url ?? "/", "http://control.invalid").search) throw new ActionProposalError("UNEXPECTED_SELECTOR", 400);
+    return this.forwardEvaluation(request, actionId, "collect-cloud-run-state", Buffer.alloc(0));
+  }
+
   /** Rust binds this asserted document to the stored action/task digest; control assigns no trust. */
   async registerTaskReference(request: IncomingMessage, actionId: string): Promise<Readonly<{ status: number; body: Readonly<Record<string, unknown>> }>> {
     const chunks: Buffer[] = [];
@@ -666,7 +684,7 @@ export class ActionProposalService {
     return this.forwardEvaluation(request, actionId, "task-reference", Buffer.concat(chunks));
   }
 
-  private async forwardEvaluation(request: IncomingMessage, actionId: string, operation: "evaluate" | "task-reference", body: Buffer): Promise<Readonly<{ status: number; body: Readonly<Record<string, unknown>> }>> {
+  private async forwardEvaluation(request: IncomingMessage, actionId: string, operation: "evaluate" | "task-reference" | "collect-cloud-run-state", body: Buffer): Promise<Readonly<{ status: number; body: Readonly<Record<string, unknown>> }>> {
     const evaluationSocket = this.evaluationSocket;
     if (!evaluationSocket) throw new ActionProposalError("EVALUATOR_UNAVAILABLE", 503);
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actionId)) throw new ActionProposalError("INVALID_ACTION_ID", 400);
@@ -850,9 +868,9 @@ export class ActionProposalService {
   }
 }
 
-export function actionProposalServiceFromEnvironment(pool: Pool, env: NodeJS.ProcessEnv = process.env): ActionProposalService | undefined {
+export function actionProposalServiceFromEnvironment(pool: Pool, env: NodeJS.ProcessEnv = process.env, proposalCapture?: DeliveryCapture): ActionProposalService | undefined {
   const socket = env.VERAXIV_IDENTITY_WORKLOAD_SOCKET;
   const validator = env.VERAXIV_CONTRACT_VALIDATOR_BIN;
   if (!socket || !validator) return undefined;
-  return new ActionProposalService(new ActionProposalStore(pool), socket, validator, env.VERAXIV_EVALUATION_GATEWAY_SOCKET);
+  return new ActionProposalService(new ActionProposalStore(pool, proposalCapture), socket, validator, env.VERAXIV_EVALUATION_GATEWAY_SOCKET);
 }

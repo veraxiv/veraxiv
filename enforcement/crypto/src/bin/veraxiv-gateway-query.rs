@@ -72,16 +72,30 @@ fn exchange() -> Result<Vec<u8>, ()> {
         || *actions != "actions"
         || !identifier
         || *version != "HTTP/1.1"
-        || !((*method == "POST" && *action == "normalize" && matches!(*operation,"postgres-destructive-sql"|"native-application-secret-read"))
+        || !((*method == "POST"
+            && *action == "normalize"
+            && matches!(
+                *operation,
+                "postgres-destructive-sql"
+                    | "kubernetes-deployment-image"
+                    | "gcp-cloud-run-delete"
+                    | "gcp-cloud-run-create"
+                    | "native-application-secret-read"
+                    | "github-new-release-tag"
+                    | "github-merge-environment"
+                    | "azure-blob-publish"
+            ))
             || (*method == "GET" && *operation == "decision")
             || (*method == "POST"
                 && [
                     "evaluate",
                     "task-reference",
+                    "collect-cloud-run-state",
                     "execute",
                     "approvals",
                     "review-postgres-original",
                     "approval-delivery-context",
+                    "github-approval-delivery-context",
                 ]
                 .contains(operation)))
     {

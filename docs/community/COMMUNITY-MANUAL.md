@@ -33,7 +33,7 @@ fi
 
 File presence is only an availability check, not independent qualification. Inspect the release's actual version/evidence. On snapshot A, chapters6-16's newer mutation/skill procedures are **upgrade-reference material**, not executable promises. Chapter 17 clearly separates common lifecycle from unavailable newer maintenance.
 
-To obtain repository source, use `git clone https://github.com/franciscohumarang/veraxiv.git` with authorized access. A404 may mean a private repository or missing permission. This manual does not change repository visibility.
+To obtain repository source, use `git clone https://github.com/veraxiv/veraxiv.git` with authorized access. A404 may mean a private repository or missing permission. This manual does not change repository visibility.
 
 ## Contents
 

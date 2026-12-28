@@ -1,4 +1,4 @@
-
+import {verifyBillingCheckoutResolution} from './billing-checkout-resolution-native.js';
 import {createHash} from "node:crypto";
 import {queryRegistry} from "./identity-transport.js";
 import {rejectDuplicateJsonKeys} from "./strict-json.js";
@@ -8,6 +8,8 @@ import {verifyRuntimeConfiguration} from "./runtime-configuration-native.js";
 import {verifyChannelReviewerChange} from './channel-reviewer-native.js';
 import {verifyMembershipInvitation} from "./membership-invitation-native.js";
 import {verifyConsoleOwnership} from "./console-ownership-native.js";
+import {verifyBillingPortalAuthorization} from './billing-portal-native.js';
+import {verifyBillingAccountBinding} from "./billing-account-native.js";
 import {canonicalJson} from "./decision-inventory.js";
 import {verifyOrganizationRetirement} from "./organization-retirement-native.js";
 /** Incoming ownership consent has its own original-identity session namespace.
@@ -49,6 +51,7 @@ export async function submitInvitationAcceptance(token:string,intent:BrowserInvi
 /** Original fresh MFA token travels only to the checked native workload peer.
  * Unconfirmed responses never trigger another mutation. */
 export async function submitRegistryChange(token:string,intent:BrowserRegistryIntent):Promise<void|BrowserRetirementConfirmation> {
+  if(intent.operation==='authorize-billing-checkout'||intent.operation==='inspect-billing-checkout')throw Error('BILLING_CHECKOUT_DISPATCH_UNAVAILABLE');
   const socket=process.env.VERAXIV_IDENTITY_WORKLOAD_SOCKET;
   if(!socket?.startsWith("/") || !/^[A-Za-z0-9._~-]{1,16384}$/.test(token)
     || `sha256:${createHash("sha256").update(intent.draft).digest("hex")}`!==intent.digest)throw new Error("REGISTRY_CHANGE_UNCONFIRMED");
@@ -69,6 +72,23 @@ export async function submitRegistryChange(token:string,intent:BrowserRegistryIn
     if(result.status!==200 || result.data?.tenant_id!==intent.tenantId || typeof result.data.event_id!=="string"
       || (intent.operation==="enroll" && (result.data.binding_id!==body.binding.binding_id || result.data.instance_id!==body.instance.instance_id))
       || (intent.operation==="revoke" && (result.data.target_kind!==body.target_kind || result.data.target_id!==body.target_id)))throw new Error("REGISTRY_CHANGE_UNCONFIRMED");
+    if(intent.operation==="authorize-billing-portal"){
+      if(Object.keys(result.data).length!==6||result.data.status!=="PORTAL_AUTHORIZED"||result.data.commercial_authority!=="NONE"||result.data.account_id!==body.account_id)throw Error("REGISTRY_CHANGE_UNCONFIRMED");
+      const facts=await verifyBillingPortalAuthorization(intent.tenantId,body.account_id,result.data.witness);
+      if(facts.actor_principal_id!==intent.principalId||facts.request_digest!==intent.digest||facts.event_id!==result.data.event_id||facts.profile_digest!==body.expected_profile_digest||facts.binding_event_id!==body.expected_binding_event_id||canonicalJson(facts.request)!==intent.draft)throw Error("REGISTRY_CHANGE_UNCONFIRMED");
+      return;
+    }
+    if(intent.operation==='resolve-billing-checkout'){
+      if(Object.keys(result.data).length!==6||result.data.status!=='CHECKOUT_RESOLVED_NO_PURCHASE'||result.data.commercial_authority!=='NONE'||typeof result.data.account_id!=='string')throw Error('REGISTRY_CHANGE_UNCONFIRMED');
+      const facts=await verifyBillingCheckoutResolution(intent.tenantId,result.data.account_id,result.data.witness);
+      if(facts.actor_principal_id!==intent.principalId||facts.request_digest!==intent.digest||facts.event_id!==result.data.event_id||facts.observation_event_id!==body.observation_event_id||facts.observation_digest!==body.expected_observation_digest||canonicalJson(facts.request)!==intent.draft)throw Error('REGISTRY_CHANGE_UNCONFIRMED');return;
+    }
+    if(intent.operation==="configure-billing-account"||intent.operation==="bind-billing-checkout"){
+      if(Object.keys(result.data).length!==6||result.data.status!=="BOUND_PENDING_RECONCILIATION"||result.data.commercial_authority!=="NONE"||typeof result.data.account_id!=="string")throw new Error("REGISTRY_CHANGE_UNCONFIRMED");
+      const facts=await verifyBillingAccountBinding(intent.tenantId,result.data.account_id,result.data.witness);
+      if(facts.actor_principal_id!==intent.principalId||facts.request_digest!==intent.digest||facts.event_id!==result.data.event_id||(intent.operation==="configure-billing-account"?facts.profile_digest!==body.expected_profile_digest:facts.observation_event_id!==body.observation_event_id||facts.observation_digest!==body.expected_observation_digest)||canonicalJson(facts.request)!==intent.draft)throw new Error("REGISTRY_CHANGE_UNCONFIRMED");
+      return;
+    }
     if(intent.operation==="retire-organization"){
       const data=result.data;if(Object.keys(data).length!==10||data.organization_id!==body.organization_id||data.status!=="REVOKED"||data.version!==body.expected_version+1)throw new Error("REGISTRY_CHANGE_UNCONFIRMED");
       const facts=await verifyOrganizationRetirement(intent.tenantId,body.organization_id,data.witness);

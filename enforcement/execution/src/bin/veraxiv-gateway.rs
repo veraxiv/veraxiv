@@ -17,8 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 use veraxiv_action_domains::delegation_resource_id;
-use veraxiv_adapter_sdk::NormalizationContext;
+use veraxiv_adapter_sdk::{
+    CloudRunPreconditions, NormalizationContext, normalize_cloud_run_promote,
+    normalize_cloud_run_rollback, normalize_github_merge,
+};
 use veraxiv_approval::{ApprovalContext, ApprovalStore, HumanAuthProfile, SigningMetadata};
+use veraxiv_continuity_client::{ClientConfiguration, OperationEntry};
 use veraxiv_crypto::{Algorithm, TrustedKey, object_digest, verify_envelope};
 use veraxiv_delegation::store::Authority;
 use veraxiv_evidence::{
@@ -58,12 +62,42 @@ struct Config {
     #[serde(default)]
     telemetry_path: Option<String>,
     #[serde(default)]
+    iam_normalizer_socket_path: Option<String>,
+    #[serde(default)]
+    iam_normalizer_peer_uid: Option<u32>,
+    #[serde(default)]
+    iam_normalizer_socket_gid: Option<u32>,
+    #[serde(default)]
+    cloudrun_normalizer_socket_path: Option<String>,
+    #[serde(default)]
+    cloudrun_creation: Option<veraxiv_adapter_sdk::cloudrun_creation::CreationProfile>,
+    #[serde(default)]
     application_secret: Option<veraxiv_adapter_sdk::application_secret::Profile>,
     #[serde(default)]
     application_secret_delivery_enabled: bool,
     #[serde(default)]
+    cloudrun_normalizer_peer_uid: Option<u32>,
+    #[serde(default)]
+    cloudrun_normalizer_socket_gid: Option<u32>,
+    #[serde(default)]
+    kubernetes_normalizer_socket_path: Option<String>,
+    #[serde(default)]
+    kubernetes_normalizer_peer_uid: Option<u32>,
+    #[serde(default)]
+    kubernetes_normalizer_socket_gid: Option<u32>,
+    #[serde(default)]
+    kubernetes_target: Option<veraxiv_adapter_sdk::kubernetes::KubernetesTarget>,
+    #[serde(default)]
+    azure_artifact_target: Option<AzureArtifactTargetConfig>,
+    #[serde(default)]
+    github_review_target: Option<GitHubReviewTargetConfig>,
+    #[serde(default)]
     approval_delivery_principal_ids: Vec<String>,
+    #[serde(default)]
+    github_review_principal_ids: Vec<String>,
     runtime_dsn: String,
+    #[serde(default)]
+    identity_workload_continuity_profile_path: Option<String>,
     replay_key_hex: String,
     profile_id: String,
     profile: ProfileConfiguration,
@@ -94,6 +128,43 @@ struct Config {
     approval: Option<ApprovalConfig>,
     adapters: HashMap<String, AdapterConfig>,
     allowed_uids: Vec<u32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AzureArtifactTargetConfig {
+    account: String,
+    container: String,
+    environment: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubReviewTargetConfig {
+    owner: String,
+    repository: String,
+    pr_number: u64,
+    base_branch: String,
+    environment: String,
+}
+fn valid_github_review_target(t: &GitHubReviewTargetConfig) -> bool {
+    let safe = |v: &str, max: usize| {
+        !v.is_empty()
+            && v.len() <= max
+            && v.as_bytes()[0].is_ascii_alphanumeric()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+    };
+    t.environment == "sandbox"
+        && t.pr_number >= 1
+        && t.pr_number <= 9_007_199_254_740_991
+        && safe(&t.owner, 39)
+        && t.owner
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && safe(&t.repository, 100)
+        && t.repository
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && safe(&t.base_branch, 128)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,6 +236,22 @@ struct EvaluationConfig {
     evidence: Option<EvidenceConfig>,
     #[serde(default)]
     task_reference_collector: Option<TaskReferenceCollector>,
+    #[serde(default)]
+    cloudrun_state_collector: Option<CloudRunStateCollector>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloudRunStateCollector {
+    #[serde(default)]
+    seed_hex: String,
+    #[serde(default)]
+    managed_signer_profile_path: Option<String>,
+    key_id: String,
+    issuer: String,
+    source_id: String,
+    collector_identity: String,
+    authorized_principals: Vec<String>,
+    maximum_ttl_seconds: u64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,17 +266,44 @@ struct TaskReferenceCollector {
     #[serde(default)]
     allow_local_postgres_tasks: bool,
     #[serde(default)]
+    allow_local_github_review_tasks: bool,
+    #[serde(default)]
+    allow_local_github_managed_merge_tasks: bool,
+    #[serde(default)]
+    allow_local_kubernetes_tasks: bool,
+    #[serde(default)]
+    allow_local_azure_tasks: bool,
+    #[serde(default)]
     allow_local_application_secret_tasks: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EvidenceConfig {
+    #[serde(default)]
+    github_managed_merge: Option<GitHubManagedMergeEvidenceConfig>,
+    #[serde(default)]
+    github_release: Option<GitHubReleaseEvidenceConfig>,
     object_directory: String,
     #[serde(alias = "key_directory")]
     key_provider_path: String,
     trusted_keys: Vec<KeyConfig>,
     p256_enabled: bool,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubReleaseEvidenceConfig {
+    profile: veraxiv_adapter_sdk::github_release::Profile,
+    source: veraxiv_execution::github_release_evidence::Source,
+    configuration: veraxiv_execution::github_release_configuration::ConfigurationRoots,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubManagedMergeEvidenceConfig {
+    profile: veraxiv_adapter_sdk::github_merge_profile::Profile,
+    source: veraxiv_execution::github_merge_evidence::Source,
+    configuration: veraxiv_execution::github_merge_configuration::ConfigurationRoots,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyConfig {
@@ -217,6 +331,7 @@ struct AdapterConfig {
 }
 struct Service {
     config: Config,
+    identity_workload_continuity: Option<ClientConfiguration>,
     replay_key: [u8; 32],
     authority: ClaimAuthority,
     authorization_signer: Box<dyn veraxiv_crypto::signing::ScopedSigner>,
@@ -261,9 +376,48 @@ fn load_config(path: &str) -> Result<Config, Error> {
     }
     let config: Config = serde_json::from_slice(&fs::read(path).map_err(|_| Error::Configuration)?)
         .map_err(|_| Error::Configuration)?;
+    if !veraxiv_execution::kubernetes_observation::valid_authority_configuration(
+        config.kubernetes_target.is_some(),
+        config
+            .adapters
+            .contains_key("kubernetes-deployment-image:1.0"),
+        config
+            .evaluation
+            .as_ref()
+            .map(|evaluation| evaluation.risk_tier.as_str()),
+        config.approval.is_some(),
+    ) {
+        return Err(Error::Configuration);
+    }
+    if !veraxiv_execution::kubernetes_observation::valid_transport_configuration(
+        config.kubernetes_normalizer_socket_path.as_deref(),
+        config.kubernetes_normalizer_peer_uid,
+        config.kubernetes_normalizer_socket_gid,
+        config.kubernetes_target.is_some(),
+        unsafe { libc::geteuid() },
+    ) {
+        return Err(Error::Configuration);
+    }
     if !veraxiv_execution::approval_delivery_context::valid_readers(
         &config.approval_delivery_principal_ids,
+    ) || !veraxiv_execution::approval_delivery_context::valid_readers(
+        &config.github_review_principal_ids,
     ) || config.allowed_uids.is_empty()
+        || config.iam_normalizer_peer_uid.is_some() != config.iam_normalizer_socket_gid.is_some()
+        || config.iam_normalizer_peer_uid.is_some_and(|uid| {
+            uid == 0
+                || uid == unsafe { libc::geteuid() }
+                || config.iam_normalizer_socket_path.is_none()
+        })
+        || config.iam_normalizer_socket_gid == Some(0)
+        || config.cloudrun_normalizer_peer_uid.is_some()
+            != config.cloudrun_normalizer_socket_gid.is_some()
+        || config.cloudrun_normalizer_peer_uid.is_some_and(|uid| {
+            uid == 0
+                || uid == unsafe { libc::geteuid() }
+                || config.cloudrun_normalizer_socket_path.is_none()
+        })
+        || config.cloudrun_normalizer_socket_gid == Some(0)
         || !gateway_telemetry::validate_path(config.telemetry_path.as_deref())
         || config
             .allowed_uids
@@ -272,26 +426,52 @@ fn load_config(path: &str) -> Result<Config, Error> {
             .len()
             != config.allowed_uids.len()
         || config.adapters.is_empty()
+        || config.github_review_target.as_ref().is_some_and(|t| {
+            !valid_github_review_target(t)
+                || config
+                    .evaluation
+                    .as_ref()
+                    .is_none_or(|e| e.risk_tier != "R4")
+                || config.adapters.get("github-merge:1.1").is_none_or(|a| {
+                    a.adapter_id != "github-merge"
+                        || a.version != "1.1"
+                        || a.audience != "veraxiv-github-adapter"
+                })
+        })
         || config
             .adapters
-            .iter()
-            .any(|(key, adapter)| match key.as_str() {
-                "local-conformance:1.0" => {
-                    adapter.adapter_id != "conformance"
-                        || adapter.version != "1.0"
-                        || adapter.audience != "adapter:local"
-                }
-                "postgres-destructive-sql:1.0" => {
-                    adapter.adapter_id != "postgres-destructive"
-                        || adapter.version != "1.0"
-                        || adapter.audience != "veraxiv-postgres-adapter"
-                }
-                "native-application-secret-read:1.0" => {
-                    adapter.adapter_id != "native-application-secret-read"
-                        || adapter.version != "1.0"
-                        || adapter.audience != "veraxiv-application-secret-adapter"
-                }
-                _ => true,
+            .get("azure-blob-publish:1.0")
+            .is_some_and(|adapter| {
+                adapter.adapter_id != "azure-blob-publish"
+                    || adapter.version != "1.0"
+                    || adapter.audience != "veraxiv-azure-blob-adapter"
+                    || config.azure_artifact_target.as_ref().is_none_or(|target| {
+                        target.account.is_empty()
+                            || target.container.is_empty()
+                            || target.environment.is_empty()
+                    })
+            })
+        || (config.azure_artifact_target.is_some()
+            && !config.adapters.contains_key("azure-blob-publish:1.0"))
+        || config
+            .adapters
+            .get("github-new-release-tag:1.0")
+            .is_some_and(|adapter| {
+                adapter.adapter_id != "github-new-release-tag"
+                    || adapter.version != "1.0"
+                    || adapter.audience != "veraxiv-github-release-adapter"
+                    || config.approval.is_none()
+                    || config.evaluation.as_ref().is_none_or(|evaluation| {
+                        evaluation.risk_tier != "R4"
+                            || evaluation
+                                .evidence
+                                .as_ref()
+                                .and_then(|evidence| evidence.github_release.as_ref())
+                                .is_none_or(|release| {
+                                    release.profile.validate_metadata().is_err()
+                                        || release.profile.trust_expires_at <= Utc::now()
+                                })
+                    })
             })
         || config
             .adapters
@@ -314,6 +494,39 @@ fn load_config(path: &str) -> Result<Config, Error> {
             && !config
                 .adapters
                 .contains_key("native-application-secret-read:1.0"))
+        || config
+            .adapters
+            .get("gcp-cloud-run-create:1.0")
+            .is_some_and(|adapter| {
+                adapter.adapter_id != "gcp-cloud-run-create"
+                    || adapter.version != "1.0"
+                    || adapter.audience != "veraxiv-cloudrun-create-adapter"
+                    || config
+                        .evaluation
+                        .as_ref()
+                        .is_none_or(|evaluation| evaluation.risk_tier != "R4")
+                    || config.approval.is_none()
+                    || config
+                        .cloudrun_creation
+                        .as_ref()
+                        .is_none_or(|profile| profile.validate().is_err())
+                    || config.cloudrun_normalizer_socket_path.is_none()
+                    || config.cloudrun_normalizer_peer_uid.is_none()
+                    || config.cloudrun_normalizer_socket_gid.is_none()
+            })
+        || (config.cloudrun_creation.is_some()
+            && !config.adapters.contains_key("gcp-cloud-run-create:1.0"))
+        || config
+            .adapters
+            .get("gcp-cloud-run-delete:1.0")
+            .is_some_and(|adapter| {
+                adapter.adapter_id != "gcp-cloud-run-delete"
+                    || adapter.version != "1.0"
+                    || adapter.audience != "veraxiv-cloudrun-delete-adapter"
+                    || config.cloudrun_normalizer_socket_path.is_none()
+                    || config.cloudrun_normalizer_peer_uid.is_none()
+                    || config.cloudrun_normalizer_socket_gid.is_none()
+            })
         || config.decision_keys.is_empty()
         || !(1..=128).contains(&config.maximum_connections)
         || config.clock_uncertainty_seconds > config.profile.clock_tolerance
@@ -340,6 +553,23 @@ fn load_config(path: &str) -> Result<Config, Error> {
                 || evaluation.lease_owner.is_empty()
                 || evaluation.lease_ttl_ms == 0
                 || evaluation.lease_ttl_ms > 60_000
+                || evaluation
+                    .cloudrun_state_collector
+                    .as_ref()
+                    .is_some_and(|collector| {
+                        (collector.managed_signer_profile_path.is_none()
+                            && collector.seed_hex.len() != 64)
+                            || (collector.managed_signer_profile_path.is_some()
+                                && !collector.seed_hex.is_empty())
+                            || collector.key_id.is_empty()
+                            || collector.issuer.is_empty()
+                            || collector.authorized_principals.is_empty()
+                            || collector.authorized_principals.len() > 128
+                            || collector.maximum_ttl_seconds == 0
+                            || collector.maximum_ttl_seconds > 300
+                            || evaluation.evidence.is_none()
+                            || config.cloudrun_normalizer_socket_path.is_none()
+                    })
                 || !["R0", "R1", "R2", "R3", "R4"].contains(&evaluation.risk_tier.as_str())
         })
         || config.approval.as_ref().is_some_and(|approval| {
@@ -428,6 +658,87 @@ fn build_service(config: Config) -> Result<Service, Error> {
                     .any(|key| key.tenant_id != config.tenant_id || key.kind != "evidence-record")
             {
                 return Err(Error::Configuration);
+            }
+            if let Some(collector) = &evaluation.cloudrun_state_collector {
+                veraxiv_evidence::CollectorProfile::configured(
+                    collector.source_id.clone(),
+                    collector.collector_identity.clone(),
+                    veraxiv_evidence::TrustClass::FirstPartyObserved,
+                    vec!["cloudrun.state".into()],
+                    collector.authorized_principals.clone(),
+                    collector.maximum_ttl_seconds,
+                )
+                .map_err(|_| Error::Configuration)?;
+                let signer = collector_signer(
+                    &config.tenant_id,
+                    &collector.issuer,
+                    &collector.key_id,
+                    &collector.seed_hex,
+                    collector.managed_signer_profile_path.as_deref(),
+                    evidence,
+                    Utc::now(),
+                )?;
+                let public = &signer.trusted_key().public_key;
+                let matching = keys
+                    .iter()
+                    .filter(|key| {
+                        key.issuer == collector.issuer
+                            && key.key_id == collector.key_id
+                            && &key.public_key == public
+                    })
+                    .count();
+                if matching != 1
+                    || keys.iter().any(|key| {
+                        &key.public_key == public
+                            && (key.issuer != collector.issuer || key.key_id != collector.key_id)
+                    })
+                {
+                    return Err(Error::Configuration);
+                }
+                let mut other_seeds = vec![
+                    config.authorization_signing_seed_hex.as_str(),
+                    evaluation.decision_signing_seed_hex.as_str(),
+                ];
+                if let Some(task) = &evaluation.task_reference_collector {
+                    other_seeds.push(&task.seed_hex);
+                }
+                if let Some(approval) = &config.approval {
+                    for signer in &approval.signers {
+                        other_seeds.push(&signer.seed_hex);
+                    }
+                }
+                if !collector.seed_hex.is_empty() {
+                    let seed = hex_bytes(&collector.seed_hex)?;
+                    if other_seeds
+                        .iter()
+                        .any(|other| hex_bytes(other).is_ok_and(|bytes| bytes == seed))
+                    {
+                        return Err(Error::Configuration);
+                    }
+                }
+                for configured in [
+                    &config.decision_keys,
+                    &config.authorization_signing_keys,
+                    &evaluation.decision_signing_keys,
+                    &evaluation.bundle_keys,
+                    &evaluation.activation_keys,
+                    &evaluation.provider_evaluation_keys,
+                ] {
+                    if configured_keys(configured)?
+                        .iter()
+                        .any(|key| &key.public_key == public)
+                    {
+                        return Err(Error::Configuration);
+                    }
+                }
+                if let Some(approval) = &config.approval {
+                    if configured_keys(&approval.signing_keys)?
+                        .iter()
+                        .any(|key| &key.public_key == public)
+                    {
+                        return Err(Error::Configuration);
+                    }
+                }
             }
             if let Some(collector) = &evaluation.task_reference_collector {
                 collector_signer(
@@ -526,8 +837,12 @@ fn build_service(config: Config) -> Result<Service, Error> {
     } else {
         (None, Vec::new())
     };
+    let identity_workload_continuity = config.identity_workload_continuity_profile_path.as_deref()
+        .map(load_identity_workload_continuity)
+        .transpose()?;
     Ok(Service {
         config,
+        identity_workload_continuity,
         replay_key,
         authority,
         authorization_signer,
@@ -694,7 +1009,7 @@ fn status(error: Error) -> u16 {
         Error::NotFound => 404,
         Error::Conflict | Error::Replay => 409,
         Error::Expired | Error::Stale => 412,
-        Error::InvalidDecision => 422,
+        Error::InvalidDecision | Error::ArchitecturalConflict => 422,
         Error::Request => 400,
         Error::Configuration | Error::Storage | Error::Random => 503,
     }
@@ -901,13 +1216,20 @@ fn evaluate_proposal(
         .map_err(|_| Error::Configuration)?;
         let evidence = resolve_action_evidence(
             identity,
+            &mut db,
             EvidenceEvaluation {
                 context,
                 tenant,
                 action_id,
+                proposal_digest: &lease.request_digest,
                 intent: &normalized,
                 bundle: policy.bundle(),
                 configured: evaluation.evidence.as_ref(),
+                managed_merge_selected: managed_merge_selected(
+                    &service.config.adapters,
+                    &normalized,
+                ),
+                cloudrun_collector: evaluation.cloudrun_state_collector.as_ref(),
                 now,
             },
         )?;
@@ -1032,7 +1354,7 @@ fn evaluate_proposal(
             let reason = match error {
                 Error::Authentication => "IDENTITY_UNVERIFIED",
                 Error::Forbidden => "DELEGATION_SCOPE_VIOLATION",
-                Error::InvalidDecision => "POLICY_INVALID",
+                Error::InvalidDecision | Error::ArchitecturalConflict => "POLICY_INVALID",
                 Error::Request
                 | Error::NotFound
                 | Error::Expired
@@ -1408,15 +1730,20 @@ fn reevaluate_proposal(
         eprintln!("reevaluation active policy invalid: {error:?}");
         Error::InvalidDecision
     })?;
+    let proposal_digest = read_proposal_digest(db, tenant, action_id, principal)?;
     let evidence = resolve_action_evidence(
         identity,
+        db,
         EvidenceEvaluation {
             context: auth_context,
             tenant,
             action_id,
+            proposal_digest: &proposal_digest,
             intent: &normalized,
             bundle: policy.bundle(),
             configured: evaluation.evidence.as_ref(),
+            managed_merge_selected: managed_merge_selected(&service.config.adapters, &normalized),
+            cloudrun_collector: evaluation.cloudrun_state_collector.as_ref(),
             now,
         },
     )?;
@@ -1938,26 +2265,72 @@ struct ResolvedActionEvidence {
 }
 
 struct EvidenceEvaluation<'a> {
+    managed_merge_selected: bool,
     context: &'a veraxiv_identity::store::AuthenticatedContext,
     tenant: &'a str,
     action_id: &'a str,
+    proposal_digest: &'a str,
     intent: &'a Value,
     bundle: &'a veraxiv_policy::VerifiedBundle,
     configured: Option<&'a EvidenceConfig>,
+    cloudrun_collector: Option<&'a CloudRunStateCollector>,
     now: DateTime<Utc>,
+}
+
+// Inputs come from the verified active bundle and private installed source.
+// No request-body ready/approval flag can satisfy this policy prerequisite.
+fn release_source_policy_matches(
+    intent: &Value,
+    required_facts: &[&str],
+    configured: bool,
+) -> bool {
+    intent["action_type"] != "code.release"
+        || (configured
+            && required_facts
+                .iter()
+                .filter(|fact| **fact == "release.readiness")
+                .count()
+                == 1)
+}
+fn managed_merge_selected(adapters: &HashMap<String, AdapterConfig>, intent: &Value) -> bool {
+    intent["action_type"] == "code.merge"
+        && intent["normalizer_id"] == "github-merge"
+        && intent["normalizer_version"] == "1.1"
+        && adapters.get("github-merge:1.1").is_some_and(|a| {
+            a.adapter_id == "github-merge"
+                && a.version == "1.1"
+                && a.audience == "veraxiv-github-managed-merge-adapter"
+        })
+}
+fn managed_merge_source_policy_matches(
+    selected: bool,
+    required: &[&str],
+    configured: bool,
+) -> bool {
+    !selected
+        || (configured
+            && required
+                .iter()
+                .filter(|f| **f == "github.merge.readiness")
+                .count()
+                == 1)
 }
 
 fn resolve_action_evidence(
     identity: &mut IdentityStore,
+    settings_database: &mut postgres::Client,
     request: EvidenceEvaluation<'_>,
 ) -> Result<ResolvedActionEvidence, Error> {
     let EvidenceEvaluation {
         context,
         tenant,
         action_id,
+        proposal_digest,
         intent,
         bundle,
         configured,
+        managed_merge_selected,
+        cloudrun_collector,
         now,
     } = request;
     let required_facts = bundle
@@ -1965,6 +2338,24 @@ fn resolve_action_evidence(
         .iter()
         .map(|fact| fact.as_str().ok_or(Error::InvalidDecision))
         .collect::<Result<Vec<_>, _>>()?;
+    if !release_source_policy_matches(
+        intent,
+        &required_facts,
+        configured
+            .and_then(|config| config.github_release.as_ref())
+            .is_some(),
+    ) {
+        return Err(Error::InvalidDecision);
+    }
+    if !managed_merge_source_policy_matches(
+        managed_merge_selected,
+        &required_facts,
+        configured
+            .and_then(|c| c.github_managed_merge.as_ref())
+            .is_some(),
+    ) {
+        return Err(Error::InvalidDecision);
+    }
     let task_refs = intent["task_refs"].as_array().ok_or(Error::Request)?;
     let artifact_refs = intent["artifact_refs"].as_array().ok_or(Error::Request)?;
     let context_refs = intent["context_refs"].as_array().ok_or(Error::Request)?;
@@ -2003,6 +2394,7 @@ fn resolve_action_evidence(
         .map_err(map_evidence_error)?;
     let trusted_keys = configured_keys(&configured.trusted_keys)?;
     let mut records = Vec::new();
+    let mut managed_contexts_resolved = false;
     let mut record_payloads = Vec::new();
     let mut total_content_bytes = 0usize;
     for evidence_id in evidence_ids {
@@ -2056,6 +2448,144 @@ fn resolve_action_evidence(
             });
         if !binds_reference {
             return Err(Error::InvalidDecision);
+        }
+        let verified_evidence = VerifiedEvidence::verify_with_p256(
+            &retrieved.envelope,
+            &content,
+            tenant,
+            &trusted_keys,
+            configured.p256_enabled,
+        )
+        .map_err(map_evidence_error)?;
+        // Other immutable actions may share tasks/artifacts. Their signed
+        // release-specific facts cannot satisfy or poison this action's source.
+        if payload["type"] == "github.merge.readiness" && !action_bound {
+            continue;
+        }
+        if payload["type"] == "github.merge.readiness" {
+            if !managed_merge_selected {
+                return Err(Error::InvalidDecision);
+            }
+            let installed = configured
+                .github_managed_merge
+                .as_ref()
+                .ok_or(Error::InvalidDecision)?;
+            let proof = veraxiv_execution::github_merge_evidence::verify_with_roots(
+                &installed.profile,
+                &installed.source,
+                &veraxiv_execution::github_merge_evidence::Binding {
+                    intent,
+                    proposal_digest,
+                    record_digest: verified_evidence.record_digest(),
+                },
+                &trusted_keys,
+                &installed.configuration,
+                configured.p256_enabled,
+                &content,
+                &retrieved.envelope,
+                Utc::now(),
+            )
+            .map_err(|_| Error::InvalidDecision)?;
+            let mut tx = settings_database
+                .transaction()
+                .map_err(|_| Error::Storage)?;
+            tx.batch_execute("SET LOCAL lock_timeout='3s';SET LOCAL statement_timeout='5s'")
+                .map_err(|_| Error::Storage)?;
+            tx.query_one("SELECT set_config('veraxiv.tenant_id',$1,true)", &[&tenant])
+                .map_err(|_| Error::Storage)?;
+            veraxiv_execution::github_merge_configuration::current(
+                &mut tx,
+                tenant,
+                proof.configuration(),
+            )
+            .map_err(|_| Error::InvalidDecision)?;
+            tx.commit().map_err(|_| Error::Storage)?;
+            managed_contexts_resolved =
+                proof.resolves_contexts(&installed.profile, intent, Utc::now());
+        }
+        if payload["type"] == "release.readiness" && !action_bound {
+            continue;
+        }
+        if payload["type"] == "release.readiness" {
+            let release = configured
+                .github_release
+                .as_ref()
+                .ok_or(Error::InvalidDecision)?;
+            if intent["action_type"] != "code.release" {
+                return Err(Error::InvalidDecision);
+            }
+            let proof = veraxiv_execution::github_release_evidence::verify_with_roots(
+                &release.profile,
+                &release.source,
+                &veraxiv_execution::github_release_evidence::Binding {
+                    intent,
+                    proposal_digest,
+                    record_digest: verified_evidence.record_digest(),
+                },
+                &trusted_keys,
+                &release.configuration,
+                configured.p256_enabled,
+                &content,
+                &retrieved.envelope,
+                now,
+            )
+            .map_err(|_| Error::InvalidDecision)?;
+            let mut tx = settings_database
+                .transaction()
+                .map_err(|_| Error::Storage)?;
+            tx.batch_execute("SET LOCAL lock_timeout='3s';SET LOCAL statement_timeout='5s'")
+                .map_err(|_| Error::Storage)?;
+            tx.query_one("SELECT set_config('veraxiv.tenant_id',$1,true)", &[&tenant])
+                .map_err(|_| Error::Storage)?;
+            veraxiv_execution::github_release_configuration::current(
+                &mut tx,
+                tenant,
+                proof.configuration(),
+            )
+            .map_err(|_| Error::InvalidDecision)?;
+            tx.commit().map_err(|_| Error::Storage)?;
+        }
+        if payload["type"] == "cloudrun.state" {
+            let collector = cloudrun_collector.ok_or(Error::InvalidDecision)?;
+            if !action_bound
+                || payload["trust_class"] != "first_party_observed"
+                || payload["issuer"] != collector.issuer
+                || payload["key_id"] != collector.key_id
+                || payload["source_id"] != collector.source_id
+                || payload["collector_identity"] != collector.collector_identity
+            {
+                return Err(Error::InvalidDecision);
+            }
+            let fact = veraxiv_crypto::parse(&content).map_err(|_| Error::InvalidDecision)?;
+            if fact.as_object().is_none_or(|object| object.len() != 5)
+                || fact["schema_version"] != "1.0"
+                || fact["action_id"] != action_id
+                || fact["proposal_digest"] != proposal_digest
+                || fact["requester_principal_id"] != context.principal_hint()
+                || fact["observation"]["observed_at"] != payload["observed_at"]
+            {
+                return Err(Error::InvalidDecision);
+            }
+            let mut snapshot = fact["observation"].clone();
+            if snapshot.as_object().is_none_or(|object| object.len() != 6) {
+                return Err(Error::InvalidDecision);
+            }
+            snapshot
+                .as_object_mut()
+                .ok_or(Error::InvalidDecision)?
+                .remove("observed_at");
+            let preconditions = parse_cloudrun_preconditions(
+                &snapshot,
+                &json!({"project":intent["resource"]["project"],"region":intent["resource"]["region"],"service":intent["resource"]["service"]}),
+            )?;
+            if intent["parameters"]["expected_current_image"] != preconditions.current_image
+                || intent["parameters"]["expected_generation"] != preconditions.generation
+                || intent["parameters"]["expected_etag"] != preconditions.etag
+                || intent["parameters"]["expected_serving_revision"]
+                    != preconditions.serving_revision
+            {
+                return Err(Error::InvalidDecision);
+            }
         }
         record_payloads.push((payload.clone(), content, retrieved.freshness));
         records.push(envelope);
@@ -2114,8 +2644,10 @@ fn resolve_action_evidence(
                     })
         })
     });
-    let ready =
-        facts_ready && all_tasks_covered && all_artifacts_covered && context_refs.is_empty();
+    let ready = facts_ready
+        && all_tasks_covered
+        && all_artifacts_covered
+        && (context_refs.is_empty() || managed_contexts_resolved);
     Ok(ResolvedActionEvidence {
         facts: Value::Object(fact_values),
         root,
@@ -2169,6 +2701,44 @@ fn delegation_facts(intent: &Value, action_digest: &str) -> Result<Value, Error>
         facts["facts"]["secret_version"] = intent["parameters"]["version_id"].clone();
         facts["facts"]["secret_recipient"] = intent["principal_id"].clone();
     }
+    if intent["action_type"] == "code.release" {
+        let target = veraxiv_action_domains::github_release::ReleaseTagTarget::from_resource(
+            &intent["resource"],
+        )
+        .map_err(|_| Error::Request)?;
+        let request = veraxiv_action_domains::github_release::NewReleaseTagRequest {
+            target,
+            expected_merge_commit: intent["parameters"]["expected_merge_commit"]
+                .as_str()
+                .ok_or(Error::Request)?
+                .to_owned(),
+            expected_pr_head_commit: intent["parameters"]["expected_pr_head_commit"]
+                .as_str()
+                .ok_or(Error::Request)?
+                .to_owned(),
+            artifact_digest: intent["parameters"]["artifact_digest"]
+                .as_str()
+                .ok_or(Error::Request)?
+                .to_owned(),
+        };
+        request.validate().map_err(|_| Error::Request)?;
+        let artifacts = intent["artifact_refs"]
+            .as_array()
+            .filter(|values| values.len() == 1)
+            .ok_or(Error::Request)?;
+        if artifacts[0]["digest"] != request.artifact_digest {
+            return Err(Error::Request);
+        }
+        facts["facts"]["release_tag"] = json!(request.target.tag);
+        facts["facts"]["release_commit_sha"] = json!(request.expected_merge_commit);
+        facts["facts"]["release_artifact_digest"] = json!(request.artifact_digest);
+    }
+    if intent["action_type"] == "iam.role.grant" {
+        facts["facts"]["iam_role_arn"] = intent["resource"]["role_arn"].clone();
+        facts["facts"]["iam_principal_arn"] = intent["parameters"]["principal_arn"].clone();
+        facts["facts"]["iam_permissions"] = intent["parameters"]["permissions"].clone();
+        facts["facts"]["iam_resource_arns"] = intent["parameters"]["resource_arns"].clone();
+    }
     veraxiv_contracts::validate("delegation-validation-request", &facts)
         .map_err(|_| Error::Request)?;
     Ok(facts)
@@ -2181,6 +2751,47 @@ fn valid_action_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
+fn parse_cloudrun_preconditions(
+    observed: &Value,
+    native_request: &Value,
+) -> Result<CloudRunPreconditions, Error> {
+    let object = observed.as_object().ok_or(Error::Request)?;
+    let fields = [
+        "target",
+        "expected_current_image",
+        "expected_generation",
+        "expected_etag",
+        "expected_serving_revision",
+    ];
+    if object.len() != fields.len() || fields.iter().any(|field| !object.contains_key(*field)) {
+        return Err(Error::Request);
+    }
+    if observed["target"]["project"] != native_request["project"]
+        || observed["target"]["location"] != native_request["region"]
+        || observed["target"]["service"] != native_request["service"]
+    {
+        return Err(Error::Forbidden);
+    }
+    Ok(CloudRunPreconditions {
+        current_image: observed["expected_current_image"]
+            .as_str()
+            .ok_or(Error::Request)?
+            .to_owned(),
+        generation: observed["expected_generation"]
+            .as_str()
+            .ok_or(Error::Request)?
+            .to_owned(),
+        etag: observed["expected_etag"]
+            .as_str()
+            .ok_or(Error::Request)?
+            .to_owned(),
+        serving_revision: observed["expected_serving_revision"]
+            .as_str()
+            .ok_or(Error::Request)?
+            .to_owned(),
+    })
 }
 
 fn submit_approval(
@@ -2627,6 +3238,143 @@ fn local_task_action_allowed(intent: &Value, allow_postgres: bool, risk: &str) -
             && intent["resource"]["environment"] == "sandbox"
             && intent["parameters"]["operation"] == "delete_rows")
 }
+fn local_kubernetes_task_allowed(
+    intent: &Value,
+    target: Option<&veraxiv_adapter_sdk::kubernetes::KubernetesTarget>,
+    enabled: bool,
+    risk: &str,
+) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    enabled
+        && risk == "R4"
+        && target.environment == "sandbox"
+        && intent["action_type"] == "kubernetes.deployment.image.update"
+        && intent["normalizer_id"] == "kubernetes-deployment-image"
+        && intent["normalizer_version"] == "1.0"
+        && intent["resource"]
+            == json!({"provider":"kubernetes","type":"deployment","cluster_id":target.cluster_id,"namespace":target.namespace,"deployment":target.deployment,"uid":target.uid,"environment":target.environment})
+        && intent["parameters"]["container"] == target.container
+        && intent["parameters"]["image_repository"] == target.image_repository
+}
+fn local_azure_task_allowed(
+    intent: &Value,
+    target: Option<&AzureArtifactTargetConfig>,
+    enabled: bool,
+    risk: &str,
+) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    enabled
+        && risk == "R4"
+        && target.environment == "sandbox"
+        && intent["action_type"] == "artifact.publish"
+        && intent["normalizer_id"] == "azure-blob-publish"
+        && intent["normalizer_version"] == "1.0"
+        && intent["resource"]
+            == json!({"provider":"azure","type":"blob_container","account":target.account,"container":target.container,"environment":target.environment})
+        && intent["parameters"]["content_digest"]
+            .as_str()
+            .is_some_and(|digest| {
+                digest.len() == 71
+                    && digest.starts_with("sha256:")
+                    && digest[7..]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+        && intent["artifact_refs"].as_array().is_some_and(|refs| {
+            refs.len() == 1 && refs[0]["digest"] == intent["parameters"]["content_digest"]
+        })
+}
+fn local_github_review_task_allowed(
+    intent: &Value,
+    target: Option<&GitHubReviewTargetConfig>,
+    enabled: bool,
+    risk: &str,
+) -> bool {
+    let Some(t) = target else {
+        return false;
+    };
+    enabled
+        && risk == "R4"
+        && valid_github_review_target(t)
+        && intent["action_type"] == "code.merge"
+        && intent["normalizer_id"] == "github-merge"
+        && intent["normalizer_version"] == "1.1"
+        && intent["resource"]
+            == json!({"provider":"github","type":"pull_request","owner":t.owner,"repository":t.repository,"pr_number":t.pr_number,"base_branch":t.base_branch,"environment":"sandbox"})
+        && intent["parameters"]["head_commit"]
+            .as_str()
+            .is_some_and(|h| {
+                h.len() == 40
+                    && h != "0".repeat(40)
+                    && h.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+}
+// This permits only attachment of an agent-asserted document to an already
+// owned proposal. Jira relationships, readiness, settings, approval and native
+// dispatch remain independently required; this is never first-party evidence.
+fn local_managed_merge_task_allowed(
+    intent: &Value,
+    source: Option<&GitHubManagedMergeEvidenceConfig>,
+    enabled: bool,
+    risk: &str,
+) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    let p = &source.profile;
+    let resource = &intent["resource"];
+    let parameters = &intent["parameters"];
+    let context_ids = [
+        p.context_reference_id(veraxiv_adapter_sdk::github_merge_profile::RuntimeRole::Writer),
+        p.context_reference_id(veraxiv_adapter_sdk::github_merge_profile::RuntimeRole::Observer),
+    ];
+    enabled
+        && risk == "R4"
+        && p.validate_managed_credentials().is_ok()
+        && p.target.tenant_id == "tenant-local"
+        && p.target.organization_id == "org-local"
+        && p.target.environment == "sandbox"
+        && intent["action_type"] == "code.merge"
+        && intent["normalizer_id"] == "github-merge"
+        && intent["normalizer_version"] == "1.1"
+        && resource.as_object().is_some_and(|o| o.len() == 7)
+        && resource["provider"] == "github"
+        && resource["type"] == "pull_request"
+        && resource["owner"] == p.target.owner
+        && resource["repository"] == p.target.repository
+        && resource["base_branch"] == p.target.base_branch
+        && resource["environment"] == "sandbox"
+        && resource["pr_number"]
+            .as_u64()
+            .is_some_and(|n| n > 0 && n <= 9_007_199_254_740_991)
+        && parameters.as_object().is_some_and(|o| o.len() == 2)
+        && parameters["head_commit"].as_str().is_some_and(|h| {
+            h.len() == 40
+                && h != "0".repeat(40)
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        && matches!(
+            parameters["merge_method"].as_str(),
+            Some("merge" | "squash" | "rebase")
+        )
+        && intent["context_refs"].as_array().is_some_and(|refs| {
+            refs.len() == 2
+                && context_ids.iter().all(|id| {
+                    id.as_ref().is_ok_and(|id| {
+                        refs.iter()
+                            .filter(|r| r["id"].as_str() == Some(id.as_str()))
+                            .count()
+                            == 1
+                    })
+                })
+        })
+}
 fn local_application_secret_task_allowed(
     intent: &Value,
     trusted_principal: &str,
@@ -2702,6 +3450,26 @@ fn ingest_task_reference(
     if !(local_task_action_allowed(
         &intent,
         collector.allow_local_postgres_tasks,
+        &evaluation.risk_tier,
+    ) || local_github_review_task_allowed(
+        &intent,
+        service.config.github_review_target.as_ref(),
+        collector.allow_local_github_review_tasks,
+        &evaluation.risk_tier,
+    ) || local_managed_merge_task_allowed(
+        &intent,
+        evidence.github_managed_merge.as_ref(),
+        collector.allow_local_github_managed_merge_tasks,
+        &evaluation.risk_tier,
+    ) || local_azure_task_allowed(
+        &intent,
+        service.config.azure_artifact_target.as_ref(),
+        collector.allow_local_azure_tasks,
+        &evaluation.risk_tier,
+    ) || local_kubernetes_task_allowed(
+        &intent,
+        service.config.kubernetes_target.as_ref(),
+        collector.allow_local_kubernetes_tasks,
         &evaluation.risk_tier,
     ) || local_application_secret_task_allowed(
         &intent,
@@ -2803,6 +3571,286 @@ fn ingest_task_reference(
 
 /// Caller supplies only an action selector. The fact bytes come from the
 /// peer-authenticated read-only provider boundary, never the request body.
+fn read_proposal_digest(
+    database: &mut postgres::Client,
+    tenant: &str,
+    action_id: &str,
+    principal: &str,
+) -> Result<String, Error> {
+    let mut transaction = database.transaction().map_err(|_| Error::Storage)?;
+    transaction
+        .query_one("SELECT set_config('veraxiv.tenant_id',$1,true)", &[&tenant])
+        .map_err(|_| Error::Storage)?;
+    let row=transaction.query_opt("SELECT intent,request_digest FROM vrx_control.action_proposals WHERE tenant_id=$1 AND action_id=$2 AND principal_id=$3",
+        &[&tenant,&action_id,&principal]).map_err(|_| Error::Storage)?.ok_or(Error::NotFound)?;
+    let proposal: Value = row.get(0);
+    let digest: String = row.get(1);
+    if veraxiv_crypto::raw_digest(
+        &veraxiv_crypto::canonicalize_value(&proposal).map_err(|_| Error::InvalidDecision)?,
+    ) != digest
+    {
+        return Err(Error::InvalidDecision);
+    }
+    transaction.commit().map_err(|_| Error::Storage)?;
+    Ok(digest)
+}
+
+fn collect_cloudrun_state(
+    service: &Service,
+    identity: &mut IdentityStore,
+    context: &veraxiv_identity::store::AuthenticatedContext,
+    action_id: &str,
+) -> Result<Value, Error> {
+    use veraxiv_evidence::{CollectorProfile, EvidenceDraft, TrustClass};
+    let evaluation = service
+        .config
+        .evaluation
+        .as_ref()
+        .ok_or(Error::Configuration)?;
+    let collector = evaluation
+        .cloudrun_state_collector
+        .as_ref()
+        .ok_or(Error::Configuration)?;
+    let evidence = evaluation.evidence.as_ref().ok_or(Error::Configuration)?;
+    if context.tenant_hint() != service.config.tenant_id
+        || !collector
+            .authorized_principals
+            .iter()
+            .any(|principal| principal == context.principal_hint())
+    {
+        return Err(Error::Forbidden);
+    }
+    // Current registry authority is checked before any provider read and
+    // independently again by EvidenceStore when publishing the record.
+    let projection = identity
+        .current_projection(
+            context,
+            &json!({"schema_version":"1.0"}),
+            &fresh_id().map_err(|_| Error::Random)?,
+        )
+        .map_err(|_| Error::Authentication)?;
+    let mut database = postgres::Client::connect(&evaluation.database_dsn, postgres::NoTls)
+        .map_err(|_| Error::Storage)?;
+    let mut transaction = database.transaction().map_err(|_| Error::Storage)?;
+    transaction
+        .query_one(
+            "SELECT set_config('veraxiv.tenant_id',$1,true)",
+            &[&context.tenant_hint()],
+        )
+        .map_err(|_| Error::Storage)?;
+    let row=transaction.query_opt("SELECT p.intent,p.request_digest FROM vrx_control.action_proposals p JOIN vrx_control.action_proposal_state s USING(tenant_id,action_id) WHERE p.tenant_id=$1 AND p.action_id=$2 AND p.principal_id=$3 AND s.lifecycle='PROPOSED' AND s.execution='NOT_STARTED'",
+        &[&context.tenant_hint(),&action_id,&context.principal_hint()]).map_err(|_| Error::Storage)?.ok_or(Error::NotFound)?;
+    let proposal: Value = row.get(0);
+    let stored_digest: String = row.get(1);
+    transaction.commit().map_err(|_| Error::Storage)?;
+    let proposal_digest = veraxiv_crypto::raw_digest(
+        &veraxiv_crypto::canonicalize_value(&proposal).map_err(|_| Error::Request)?,
+    );
+    if stored_digest != proposal_digest
+        || projection["organization_id"] != service.config.organization_id
+    {
+        return Err(Error::Forbidden);
+    }
+    let normalized_at =
+        DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).ok_or(Error::Expired)?;
+    let valid_until = timestamp(
+        projection["valid_until"]
+            .as_str()
+            .ok_or(Error::Authentication)?,
+    )?;
+    let intent = veraxiv_execution::proposal::normalize_proposal(
+        &proposal,
+        action_id,
+        &veraxiv_execution::proposal::AuthenticatedActor {
+            tenant_id: context.tenant_hint(),
+            organization_id: &service.config.organization_id,
+            principal_id: context.principal_hint(),
+            agent_id: projection["agent_id"].as_str().filter(|id| !id.is_empty()),
+            agent_instance_id: projection["instance_id"]
+                .as_str()
+                .filter(|id| !id.is_empty()),
+            valid_until,
+        },
+        normalized_at,
+    )
+    .map_err(|_| Error::Request)?;
+    if !matches!(
+        intent["action_type"].as_str(),
+        Some("deploy.promote" | "deploy.rollback")
+    ) || intent["normalizer_id"] != "gcp-cloud-run"
+        || intent["resource"]["provider"] != "gcp"
+        || intent["resource"]["type"] != "cloud_run_service"
+    {
+        return Err(Error::Forbidden);
+    }
+    let binding=veraxiv_crypto::canonicalize_value(&json!({"tenant_id":context.tenant_hint(),"action_id":action_id,"proposal_digest":proposal_digest})).map_err(|_| Error::Request)?;
+    let evidence_id = format!(
+        "cloudrun-state-{}",
+        &veraxiv_crypto::raw_digest(&binding)[7..]
+    );
+    let keys = configured_keys(&evidence.trusted_keys)?;
+    let store = EvidenceStore::new(Arc::new(
+        BlobStore::open(
+            &evidence.object_directory,
+            open_tenant_key_provider(&evidence.key_provider_path)
+                .map_err(|_| Error::Configuration)?,
+        )
+        .map_err(|_| Error::Configuration)?,
+    ));
+    let now =
+        DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).ok_or(Error::Expired)?;
+    let action_expiry = timestamp(intent["expires_at"].as_str().ok_or(Error::Request)?)?;
+    if action_expiry <= now {
+        return Err(Error::Expired);
+    }
+    // One immutable observation per action. A stale record requires a new
+    // action, avoiding ambiguous multiple fresh facts at evaluation time.
+    match store.retrieve_with_p256(
+        identity,
+        context,
+        &evidence_id,
+        &keys,
+        now,
+        evidence.p256_enabled,
+    ) {
+        Ok(existing) => {
+            let envelope =
+                veraxiv_crypto::parse(&existing.envelope).map_err(|_| Error::InvalidDecision)?;
+            let payload = &envelope["payload"];
+            if payload["type"] != "cloudrun.state"
+                || payload["trust_class"] != "first_party_observed"
+                || payload["issuer"] != collector.issuer
+                || payload["key_id"] != collector.key_id
+                || payload["source_id"] != collector.source_id
+                || payload["collector_identity"] != collector.collector_identity
+            {
+                return Err(Error::InvalidDecision);
+            }
+            let content = existing.content.ok_or(Error::InvalidDecision)?;
+            let recorded = veraxiv_crypto::parse(&content).map_err(|_| Error::InvalidDecision)?;
+            if existing.freshness != Freshness::Fresh
+                || recorded["proposal_digest"] != proposal_digest
+                || recorded["action_id"] != action_id
+                || recorded["requester_principal_id"] != context.principal_hint()
+            {
+                return Err(Error::Conflict);
+            }
+            return Ok(
+                json!({"evidence_id":evidence_id,"content_digest":veraxiv_crypto::raw_digest(&content),"trust_class":"first_party_observed","cached":true}),
+            );
+        }
+        Err(veraxiv_evidence::Error::NotFound) => (),
+        Err(error) => return Err(map_evidence_error(error)),
+    }
+    let socket = service
+        .config
+        .cloudrun_normalizer_socket_path
+        .as_deref()
+        .ok_or(Error::Configuration)?;
+    let observed = runner_local_with_peer(
+        socket,
+        service
+            .config
+            .cloudrun_normalizer_peer_uid
+            .unwrap_or_else(|| unsafe { libc::geteuid() }),
+        service.config.cloudrun_normalizer_socket_gid,
+        "/v1/observe/cloud-run-state",
+        &json!({}),
+    )?;
+    if observed.as_object().is_none_or(|object| object.len() != 6) {
+        return Err(Error::Request);
+    }
+    let observed_at = timestamp(observed["observed_at"].as_str().ok_or(Error::Request)?)?;
+    let issued =
+        DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).ok_or(Error::Expired)?;
+    if observed_at > issued
+        || issued - observed_at > chrono::Duration::seconds(5)
+        || !observed_at
+            .timestamp_subsec_nanos()
+            .is_multiple_of(1_000_000)
+    {
+        return Err(Error::Expired);
+    }
+    let mut snapshot = observed.clone();
+    snapshot
+        .as_object_mut()
+        .ok_or(Error::Request)?
+        .remove("observed_at");
+    let preconditions = parse_cloudrun_preconditions(
+        &snapshot,
+        &json!({"project":intent["resource"]["project"],"region":intent["resource"]["region"],"service":intent["resource"]["service"]}),
+    )?;
+    if intent["parameters"]["expected_current_image"] != preconditions.current_image
+        || intent["parameters"]["expected_generation"] != preconditions.generation
+        || intent["parameters"]["expected_etag"] != preconditions.etag
+        || intent["parameters"]["expected_serving_revision"] != preconditions.serving_revision
+    {
+        return Err(Error::Conflict);
+    }
+    let expires = std::cmp::min(
+        action_expiry,
+        observed_at + chrono::Duration::seconds(collector.maximum_ttl_seconds as i64),
+    );
+    if expires - issued < chrono::Duration::seconds(1) {
+        return Err(Error::Expired);
+    }
+    let content = veraxiv_crypto::canonicalize_value(
+        &json!({"schema_version":"1.0","action_id":action_id,"proposal_digest":proposal_digest,
+        "requester_principal_id":context.principal_hint(),"observation":observed}),
+    )
+    .map_err(|_| Error::Request)?;
+    let signer = collector_signer(
+        context.tenant_hint(),
+        &collector.issuer,
+        &collector.key_id,
+        &collector.seed_hex,
+        collector.managed_signer_profile_path.as_deref(),
+        evidence,
+        issued,
+    )?;
+    let profile = CollectorProfile::configured(
+        collector.source_id.clone(),
+        collector.collector_identity.clone(),
+        TrustClass::FirstPartyObserved,
+        vec!["cloudrun.state".into()],
+        collector.authorized_principals.clone(),
+        collector.maximum_ttl_seconds,
+    )
+    .map_err(|_| Error::Configuration)?;
+    let digest = veraxiv_crypto::raw_digest(&content);
+    store
+        .ingest_with_p256(
+            identity,
+            context,
+            &profile,
+            &veraxiv_evidence::SigningMetadata {
+                issuer: collector.issuer.clone(),
+                key_id: collector.key_id.clone(),
+                algorithm: match signer.trusted_key().algorithm {
+                    Algorithm::Ed25519 => "Ed25519",
+                    Algorithm::P256 => "P256",
+                }
+                .into(),
+            },
+            signer.as_ref(),
+            EvidenceDraft {
+                evidence_id: evidence_id.clone(),
+                evidence_type: "cloudrun.state".into(),
+                observed_at,
+                expires_at: expires,
+                related_actions: vec![action_id.into()],
+                related_tasks: vec![],
+                related_artifacts: vec![],
+                content,
+            },
+            evidence.p256_enabled,
+        )
+        .map_err(map_evidence_error)?;
+    Ok(
+        json!({"evidence_id":evidence_id,"content_digest":digest,"trust_class":"first_party_observed","cached":false}),
+    )
+}
+
 fn register_evaluation_request(
     service: &Service,
     context: &veraxiv_identity::store::AuthenticatedContext,
@@ -2862,6 +3910,7 @@ fn approval_delivery_context(
     authenticated: &veraxiv_identity::store::AuthenticatedContext,
     action_id: &str,
     raw: &[u8],
+    github: bool,
 ) -> Result<Value, Error> {
     use veraxiv_execution::approval_delivery_context as notification;
     let reviewer = notification::reviewer_request(raw).map_err(|_| Error::Request)?;
@@ -2872,8 +3921,13 @@ fn approval_delivery_context(
             &fresh_id().map_err(|_| Error::Random)?,
         )
         .map_err(|_| Error::Authentication)?;
+    let readers = if github {
+        &service.config.github_review_principal_ids
+    } else {
+        &service.config.approval_delivery_principal_ids
+    };
     if !notification::reader_allowed(
-        &service.config.approval_delivery_principal_ids,
+        readers,
         &service.config.tenant_id,
         &service.config.organization_id,
         authenticated.tenant_hint(),
@@ -3014,15 +4068,50 @@ fn approval_delivery_context(
         ],
     )
     .map_err(|_| Error::Forbidden)?;
-    Ok(summary)
+    if github {
+        veraxiv_execution::github_review_context::summary(summary, &published["normalized_intent"])
+            .map_err(|_| Error::Forbidden)
+    } else {
+        Ok(summary)
+    }
 }
 
-fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
+fn load_identity_workload_continuity(path: &str) -> Result<ClientConfiguration, Error> {
+    let raw = veraxiv_crypto::billing_financial_configuration::private(path, 65_536)
+        .map_err(|_| Error::Configuration)?;
+    let profile = veraxiv_crypto::parse(&raw).map_err(|_| Error::Configuration)?;
+    serde_json::from_value(profile).map_err(|_| Error::Configuration)
+}
+
+fn connect_workload_identity(
+    service: &Service,
+    entry: Option<veraxiv_continuity_client::Result<OperationEntry>>,
+) -> Result<IdentityStore, Error> {
+    let dsn = &service.config.runtime_dsn;
+    let key = service.replay_key;
+    match &service.identity_workload_continuity {
+        Some(profile) => {
+            let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Storage)?;
+            IdentityStore::connect_continuity(dsn, key, profile, entry).map_err(|_| Error::Storage)
+        }
+        None => IdentityStore::connect(dsn, key, false).map_err(|_| Error::Storage),
+    }
+}
+
+fn handle(
+    service: &Service,
+    request: HttpRequest,
+    entry: Option<veraxiv_continuity_client::Result<OperationEntry>>,
+) -> Result<Value, Error> {
     let notification_action_id = request
         .path
         .strip_prefix("/v1/actions/")
         .and_then(|p| p.strip_suffix("/approval-delivery-context"));
-    if let Some(action_id) = notification_action_id {
+    let github_notification_action_id = request
+        .path
+        .strip_prefix("/v1/actions/")
+        .and_then(|p| p.strip_suffix("/github-approval-delivery-context"));
+    if let Some(action_id) = notification_action_id.or(github_notification_action_id) {
         if request.method != "POST"
             || request.path.matches('/').count() != 4
             || !valid_action_id(action_id)
@@ -3056,6 +4145,19 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
         .path
         .strip_prefix("/v1/actions/")
         .and_then(|path| path.strip_suffix("/task-reference"));
+    let cloudrun_collection_action_id = request
+        .path
+        .strip_prefix("/v1/actions/")
+        .and_then(|path| path.strip_suffix("/collect-cloud-run-state"));
+    if let Some(action_id) = cloudrun_collection_action_id {
+        if request.method != "POST"
+            || request.path.matches('/').count() != 4
+            || !valid_action_id(action_id)
+            || !request.body.is_empty()
+        {
+            return Err(Error::Request);
+        }
+    }
     if let Some(action_id) = task_reference_action_id {
         if request.method != "POST"
             || request.path.matches('/').count() != 4
@@ -3130,9 +4232,7 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
     }
     let token =
         bearer_assertion(&[request.authorization.as_str()]).map_err(|_| Error::Authentication)?;
-    let mut identity =
-        IdentityStore::connect(&service.config.runtime_dsn, service.replay_key, false)
-            .map_err(|_| Error::Storage)?;
+    let mut identity = connect_workload_identity(service, entry)?;
     let context = identity
         .authenticate(
             &service.config.profile_id,
@@ -3141,6 +4241,16 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
             service.config.clock_uncertainty_seconds,
         )
         .map_err(|_| Error::Authentication)?;
+    if let Some(action_id) = github_notification_action_id {
+        return approval_delivery_context(
+            service,
+            &mut identity,
+            &context,
+            action_id,
+            &request.body,
+            true,
+        );
+    }
     if let Some(action_id) = notification_action_id {
         return approval_delivery_context(
             service,
@@ -3148,10 +4258,14 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
             &context,
             action_id,
             &request.body,
+            false,
         );
     }
     if let Some(action_id) = task_reference_action_id {
         return ingest_task_reference(service, &mut identity, &context, action_id, &request.body);
+    }
+    if let Some(action_id) = cloudrun_collection_action_id {
+        return collect_cloudrun_state(service, &mut identity, &context, action_id);
     }
     if let Some(action_id) = evaluation_action_id {
         let projection = identity
@@ -3243,11 +4357,33 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
     if let Some(normalizer_id) = request.path.strip_prefix("/v1/actions/normalize/") {
         if !matches!(
             normalizer_id,
-            "native-application-secret-read" | "postgres-destructive-sql"
+            "github-merge"
+                | "github-merge-environment"
+                | "gcp-cloud-run"
+                | "gcp-cloud-run-rollback"
+                | "gcp-cloud-run-delete"
+                | "gcp-cloud-run-create"
+                | "native-application-secret-read"
+                | "github-new-release-tag"
+                | "postgres-destructive-sql"
+                | "aws-iam-role-grant"
+                | "azure-blob-publish"
+                | "kubernetes-deployment-image"
         ) {
             return Err(Error::Forbidden);
         }
-        let registry_key = format!("{}:1.0", normalizer_id);
+        let registry_key = if normalizer_id == "github-merge-environment" {
+            "github-merge:1.1".to_owned()
+        } else {
+            format!(
+                "{}:1.0",
+                if normalizer_id == "gcp-cloud-run-rollback" {
+                    "gcp-cloud-run"
+                } else {
+                    normalizer_id
+                }
+            )
+        };
         if !service.config.adapters.contains_key(&registry_key) {
             return Err(Error::Forbidden);
         }
@@ -3293,6 +4429,52 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
             artifact_refs: &body["artifact_refs"],
             context_refs: &body["context_refs"],
         };
+        if normalizer_id == "azure-blob-publish" {
+            let valid_until = DateTime::parse_from_rfc3339(
+                projection["valid_until"]
+                    .as_str()
+                    .ok_or(Error::Authentication)?,
+            )
+            .map(|value| value.with_timezone(&Utc))
+            .map_err(|_| Error::Authentication)?;
+            let native = body["native_request"].as_object().ok_or(Error::Request)?;
+            if native.len() != 1 || !native.contains_key("content_digest") {
+                return Err(Error::Request);
+            }
+            let target = service
+                .config
+                .azure_artifact_target
+                .as_ref()
+                .ok_or(Error::Forbidden)?;
+            let proposal = json!({
+                "schema_version":"1.0",
+                "action_type":"artifact.publish",
+                "normalizer_id":"azure-blob-publish",
+                "normalizer_version":"1.0",
+                "idempotency_key":normalization.idempotency_key,
+                "parameters":{"content_digest":body["native_request"]["content_digest"]},
+                "resource":{"provider":"azure","type":"blob_container","account":target.account,"container":target.container,"environment":target.environment},
+                "delegation_chain":body["delegation_chain"],
+                "task_refs":body["task_refs"],
+                "artifact_refs":body["artifact_refs"],
+                "context_refs":body["context_refs"]
+            });
+            let normalized = veraxiv_execution::proposal::normalize_proposal(
+                &proposal,
+                normalization.action_id,
+                &veraxiv_execution::proposal::AuthenticatedActor {
+                    tenant_id: normalization.tenant_id,
+                    organization_id: normalization.organization_id,
+                    principal_id: normalization.principal_id,
+                    agent_id: normalization.agent_id,
+                    agent_instance_id: normalization.agent_instance_id,
+                    valid_until,
+                },
+                created_at,
+            )
+            .map_err(|_| Error::Request)?;
+            return Ok(json!({"action_intent":normalized}));
+        }
         if normalizer_id == "postgres-destructive-sql" {
             let runner_context = json!({
                 "action_id":normalization.action_id,
@@ -3318,6 +4500,98 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
                 &runner_context,
             );
         }
+        if normalizer_id == "aws-iam-role-grant" {
+            let socket = service
+                .config
+                .iam_normalizer_socket_path
+                .as_deref()
+                .ok_or(Error::Forbidden)?;
+            let normalizer_context = json!({
+                "action_id":normalization.action_id,
+                "tenant_id":normalization.tenant_id,
+                "organization_id":normalization.organization_id,
+                "principal_id":normalization.principal_id,
+                "agent_id":normalization.agent_id.unwrap_or_default(),
+                "agent_instance_id":normalization.agent_instance_id.unwrap_or_default(),
+                "idempotency_key":normalization.idempotency_key,
+                "delegation_chain":body["delegation_chain"],
+                "task_refs":body["task_refs"],
+                "artifact_refs":body["artifact_refs"],
+                "context_refs":body["context_refs"],
+                "created_at":normalization.created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
+                "expires_at":normalization.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
+            });
+            return runner_local_with_peer(
+                socket,
+                service
+                    .config
+                    .iam_normalizer_peer_uid
+                    .unwrap_or_else(|| unsafe { libc::geteuid() }),
+                service.config.iam_normalizer_socket_gid,
+                "/v1/normalize/iam-role-grant",
+                &json!({"native_request":body["native_request"],"authenticated_context":normalizer_context}),
+            );
+        }
+        if normalizer_id == "kubernetes-deployment-image" {
+            let target = service
+                .config
+                .kubernetes_target
+                .as_ref()
+                .ok_or(Error::Forbidden)?;
+            let socket = service
+                .config
+                .kubernetes_normalizer_socket_path
+                .as_deref()
+                .ok_or(Error::Forbidden)?;
+            let peer_uid = service
+                .config
+                .kubernetes_normalizer_peer_uid
+                .ok_or(Error::Forbidden)?;
+            let observed = runner_local_with_peer(
+                socket,
+                peer_uid,
+                service.config.kubernetes_normalizer_socket_gid,
+                "/v1/normalize/kubernetes-preconditions",
+                &json!({}),
+            )?;
+            let preconditions = veraxiv_execution::kubernetes_observation::preconditions(
+                &observed,
+                target,
+                Utc::now(),
+            )
+            .map_err(|_| {
+                eprintln!("kubernetes observation projection rejected");
+                Error::Request
+            })?;
+            let action = veraxiv_adapter_sdk::kubernetes::normalize_deployment_image(
+                &body["native_request"],
+                target,
+                &preconditions,
+                &normalization,
+            )
+            .map_err(|_| {
+                eprintln!("kubernetes action normalization rejected");
+                Error::Request
+            })?;
+            return Ok(json!({"action_intent":action}));
+        }
+        if normalizer_id == "github-new-release-tag" {
+            let release = service
+                .config
+                .evaluation
+                .as_ref()
+                .and_then(|evaluation| evaluation.evidence.as_ref())
+                .and_then(|evidence| evidence.github_release.as_ref())
+                .ok_or(Error::Configuration)?;
+            let action = veraxiv_adapter_sdk::github_release::normalize(
+                &body["native_request"],
+                &release.profile,
+                &normalization,
+                Utc::now(),
+            )
+            .map_err(|_| Error::Request)?;
+            return Ok(json!({"action_intent":action}));
+        }
         if normalizer_id == "native-application-secret-read" {
             // Immutable private metadata only: normalization never opens a
             // secret object or its encryption key before native admission.
@@ -3334,7 +4608,135 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
             .map_err(|_| Error::Request)?;
             return Ok(json!({"action_intent":action}));
         }
-        return Err(Error::Forbidden);
+        if normalizer_id == "gcp-cloud-run-create" {
+            let profile = service
+                .config
+                .cloudrun_creation
+                .as_ref()
+                .ok_or(Error::Configuration)?;
+            let socket = service
+                .config
+                .cloudrun_normalizer_socket_path
+                .as_deref()
+                .ok_or(Error::Forbidden)?;
+            let observed = runner_local_with_peer(
+                socket,
+                service
+                    .config
+                    .cloudrun_normalizer_peer_uid
+                    .ok_or(Error::Configuration)?,
+                service.config.cloudrun_normalizer_socket_gid,
+                "/v1/normalize/cloud-run-create-preconditions",
+                &json!({}),
+            )?;
+            if observed.as_object().is_none_or(|v| v.len() != 3)
+                || observed["expected_absent"] != true
+                || observed["target"]
+                    != json!({"project":profile.project,"location":profile.region,"service":profile.service})
+                || observed["runtime"] != json!(profile.runtime)
+            {
+                return Err(Error::Request);
+            }
+            let action = veraxiv_adapter_sdk::cloudrun_creation::normalize(
+                &body["native_request"],
+                profile,
+                true,
+                &normalization,
+            )
+            .map_err(|_| Error::Request)?;
+            return Ok(json!({"action_intent":action}));
+        }
+        if normalizer_id == "gcp-cloud-run-delete" {
+            let socket = service
+                .config
+                .cloudrun_normalizer_socket_path
+                .as_deref()
+                .ok_or(Error::Forbidden)?;
+            let observed = runner_local_with_peer(
+                socket,
+                service
+                    .config
+                    .cloudrun_normalizer_peer_uid
+                    .ok_or(Error::Configuration)?,
+                service.config.cloudrun_normalizer_socket_gid,
+                "/v1/normalize/cloud-run-delete-preconditions",
+                &json!({}),
+            )?;
+            let object = observed.as_object().ok_or(Error::Request)?;
+            let expected = [
+                "target",
+                "expected_service_uid",
+                "expected_current_image",
+                "expected_generation",
+                "expected_etag",
+                "expected_serving_revision",
+            ];
+            if object.len() != expected.len()
+                || expected.iter().any(|key| !object.contains_key(*key))
+            {
+                return Err(Error::Request);
+            }
+            let uid = observed["expected_service_uid"]
+                .as_str()
+                .ok_or(Error::Request)?
+                .to_owned();
+            let mut legacy = observed.clone();
+            legacy
+                .as_object_mut()
+                .ok_or(Error::Request)?
+                .remove("expected_service_uid");
+            let before = parse_cloudrun_preconditions(&legacy, &body["native_request"])?;
+            let before = veraxiv_adapter_sdk::cloudrun_deletion::DeletionPreconditions {
+                service_uid: uid,
+                current_image: before.current_image,
+                generation: before.generation,
+                etag: before.etag,
+                serving_revision: before.serving_revision,
+            };
+            let action = veraxiv_adapter_sdk::cloudrun_deletion::normalize(
+                &body["native_request"],
+                &before,
+                &normalization,
+            )
+            .map_err(|_| Error::Request)?;
+            return Ok(json!({"action_intent":action}));
+        }
+        if matches!(normalizer_id, "gcp-cloud-run" | "gcp-cloud-run-rollback") {
+            let socket = service
+                .config
+                .cloudrun_normalizer_socket_path
+                .as_deref()
+                .ok_or(Error::Forbidden)?;
+            let observed = runner_local_with_peer(
+                socket,
+                service
+                    .config
+                    .cloudrun_normalizer_peer_uid
+                    .unwrap_or_else(|| unsafe { libc::geteuid() }),
+                service.config.cloudrun_normalizer_socket_gid,
+                "/v1/normalize/cloud-run-preconditions",
+                &json!({}),
+            )?;
+            let preconditions = parse_cloudrun_preconditions(&observed, &body["native_request"])?;
+            let normalize = if normalizer_id == "gcp-cloud-run-rollback" {
+                normalize_cloud_run_rollback
+            } else {
+                normalize_cloud_run_promote
+            };
+            let action = normalize(&body["native_request"], &preconditions, &normalization)
+                .map_err(|_| Error::Request)?;
+            return Ok(json!({"action_intent":action}));
+        }
+        let action = match normalizer_id {
+            "github-merge" => normalize_github_merge(&body["native_request"], &normalization),
+            "github-merge-environment" => veraxiv_adapter_sdk::github_merge::normalize(
+                &body["native_request"],
+                &normalization,
+            ),
+            _ => unreachable!("normalizer ID checked above"),
+        }
+        .map_err(|_| Error::Request)?;
+        return Ok(json!({"action_intent":action}));
     }
     if request.path == "/v1/actions" {
         let obj = body.as_object().ok_or(Error::Request)?;
@@ -3342,6 +4744,17 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
             return Err(Error::Request);
         }
         let intent = &body["intent"];
+        if intent["action_type"] == "code.release" {
+            let release = service
+                .config
+                .evaluation
+                .as_ref()
+                .and_then(|evaluation| evaluation.evidence.as_ref())
+                .and_then(|evidence| evidence.github_release.as_ref())
+                .ok_or(Error::Configuration)?;
+            veraxiv_adapter_sdk::github_release::check_action(intent, &release.profile, Utc::now())
+                .map_err(|_| Error::Forbidden)?;
+        }
         if intent["action_type"] == "secret.read" {
             veraxiv_adapter_sdk::application_secret::check_action(
                 intent,
@@ -3507,6 +4920,7 @@ fn handle(service: &Service, request: HttpRequest) -> Result<Value, Error> {
 fn handle_secret_read(
     service: &Service,
     request: &HttpRequest,
+    entry: Option<veraxiv_continuity_client::Result<OperationEntry>>,
 ) -> Result<(veraxiv_evidence::application_secret::SecretPacket, Instant), Error> {
     if !service.config.application_secret_delivery_enabled {
         return Err(Error::Configuration);
@@ -3527,9 +4941,7 @@ fn handle_secret_read(
     veraxiv_contracts::validate("execute-request", &body).map_err(|_| Error::Request)?;
     let token =
         bearer_assertion(&[request.authorization.as_str()]).map_err(|_| Error::Authentication)?;
-    let mut identity =
-        IdentityStore::connect(&service.config.runtime_dsn, service.replay_key, false)
-            .map_err(|_| Error::Storage)?;
+    let mut identity = connect_workload_identity(service, entry)?;
     let context = identity
         .authenticate(
             &service.config.profile_id,
@@ -3736,7 +5148,15 @@ fn runner_local_with_peer(
 ) -> Result<Value, Error> {
     if !matches!(
         endpoint,
-        "/v1/dispatch" | "/v1/normalize/postgres" | "/v1/review/postgres-payload"
+        "/v1/dispatch"
+            | "/v1/normalize/postgres"
+            | "/v1/review/postgres-payload"
+            | "/v1/normalize/iam-role-grant"
+            | "/v1/normalize/cloud-run-preconditions"
+            | "/v1/normalize/cloud-run-delete-preconditions"
+            | "/v1/normalize/cloud-run-create-preconditions"
+            | "/v1/normalize/kubernetes-preconditions"
+            | "/v1/observe/cloud-run-state"
     ) {
         return Err(Error::Forbidden);
     }
@@ -3758,9 +5178,14 @@ fn runner_local_with_peer(
         .write_all(head.as_bytes())
         .and_then(|_| stream.write_all(&body))
         .map_err(|_| Error::Storage)?;
-    stream
-        .shutdown(std::net::Shutdown::Write)
-        .map_err(|_| Error::Storage)?;
+    // Go's HTTP server treats peer EOF as cancellation of the request context.
+    // Content-Length already frames this request; keep the observer's provider
+    // read alive until its Connection: close response finishes.
+    if endpoint != "/v1/normalize/kubernetes-preconditions" {
+        stream
+            .shutdown(std::net::Shutdown::Write)
+            .map_err(|_| Error::Storage)?;
+    }
     let mut response = Vec::new();
     Read::by_ref(&mut stream)
         .take((MAX_REQUEST_BYTES + 16_385) as u64)
@@ -3856,6 +5281,7 @@ fn run() -> Result<(), Error> {
             respond(&mut stream, 503, &json!({"error":"capacity_exhausted"}));
             continue;
         }
+        let entry = service.identity_workload_continuity.as_ref().map(|_| OperationEntry::capture());
         let service = Arc::clone(&service);
         let thread_active = Arc::clone(&active);
         let spawned = std::thread::Builder::new()
@@ -3866,7 +5292,7 @@ fn run() -> Result<(), Error> {
                     Ok(request) => {
                         let operation = gateway_telemetry::classify(&request.method, &request.path);
                         if request.path.ends_with("/read-secret") {
-                            let code=match handle_secret_read(&service,&request) {
+                            let code=match handle_secret_read(&service,&request,entry) {
                                 Ok((packet,deadline))=>{
                                     // A partial/lost response never triggers a retry or a JSON
                                     // fallback after bytes have started. The release is spent.
@@ -3879,7 +5305,7 @@ fn run() -> Result<(), Error> {
                             thread_active.fetch_sub(1,std::sync::atomic::Ordering::AcqRel);
                             return;
                         }
-                        match handle(&service, request) {
+                        match handle(&service, request, entry) {
                             Ok(value) => (operation, 200, value),
                             Err(error) => {
                                 // Keep the client response deliberately opaque while retaining the
@@ -3923,8 +5349,226 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    fn github_review_task_fixture() -> (Value, GitHubReviewTargetConfig) {
+        let t = GitHubReviewTargetConfig {
+            owner: "veraxiv".into(),
+            repository: "platform".into(),
+            pr_number: 42,
+            base_branch: "main".into(),
+            environment: "sandbox".into(),
+        };
+        let i = json!({"action_type":"code.merge","normalizer_id":"github-merge","normalizer_version":"1.1","resource":{"provider":"github","type":"pull_request","owner":"veraxiv","repository":"platform","pr_number":42,"base_branch":"main","environment":"sandbox"},"parameters":{"head_commit":"c".repeat(40),"merge_method":"squash"}});
+        (i, t)
+    }
+    #[test]
+    fn github_review_task_requires_exact_opt_in_target_and_r4() {
+        let (i, t) = github_review_task_fixture();
+        assert!(local_github_review_task_allowed(&i, Some(&t), true, "R4"));
+        assert!(!local_github_review_task_allowed(&i, Some(&t), false, "R4"));
+        assert!(!local_github_review_task_allowed(&i, Some(&t), true, "R1"));
+        assert!(!local_github_review_task_allowed(&i, None, true, "R4"));
+    }
+    #[test]
+    fn github_review_task_never_infers_missing_legacy_environment() {
+        let (mut i, t) = github_review_task_fixture();
+        i["normalizer_version"] = json!("1.0");
+        i["resource"].as_object_mut().unwrap().remove("environment");
+        assert!(!local_github_review_task_allowed(&i, Some(&t), true, "R4"));
+    }
+    #[test]
+    fn github_review_task_rejects_other_repository_pr_branch_or_environment() {
+        let (i, t) = github_review_task_fixture();
+        for (f, v) in [
+            ("repository", json!("other")),
+            ("pr_number", json!(43)),
+            ("base_branch", json!("other")),
+            ("environment", json!("production")),
+            ("extra", json!("injected")),
+        ] {
+            let mut bad = i.clone();
+            bad["resource"][f] = v;
+            assert!(!local_github_review_task_allowed(
+                &bad,
+                Some(&t),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn github_review_task_rejects_moving_or_zero_head() {
+        let (i, t) = github_review_task_fixture();
+        for h in ["main".to_owned(), "0".repeat(40), "c".repeat(39)] {
+            let mut bad = i.clone();
+            bad["parameters"]["head_commit"] = json!(h);
+            assert!(!local_github_review_task_allowed(
+                &bad,
+                Some(&t),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn github_review_target_is_closed_bounded_and_sandbox_only() {
+        let (_, mut t) = github_review_task_fixture();
+        assert!(valid_github_review_target(&t));
+        t.environment = "production".into();
+        assert!(!valid_github_review_target(&t));
+        t.environment = "sandbox".into();
+        t.pr_number = 9007199254740992;
+        assert!(!valid_github_review_target(&t));
+        assert!(serde_json::from_value::<GitHubReviewTargetConfig>(json!({"owner":"a","repository":"b","pr_number":1,"base_branch":"main","environment":"sandbox","token":"private"})).is_err());
+    }
+    fn release_tag_intent_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../tests/product/fixtures/github-new-release-intent.json"
+        ))
+        .unwrap()
+    }
+    #[test]
+    fn release_tag_delegation_facts_derive_exact_target_commit_and_artifact() {
+        let action = release_tag_intent_fixture();
+        let action_digest =
+            veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&action).unwrap());
+        let result = delegation_facts(&action, &action_digest).unwrap();
+        let facts = &result["facts"];
+        assert_eq!(facts["release_tag"], action["resource"]["tag"]);
+        assert_eq!(
+            facts["release_commit_sha"],
+            action["parameters"]["expected_merge_commit"]
+        );
+        assert_eq!(
+            facts["release_artifact_digest"],
+            action["artifact_refs"][0]["digest"]
+        );
+        assert_eq!(facts["action_digest"], action_digest);
+        assert_eq!(
+            facts["resource_id"],
+            veraxiv_action_domains::delegation_resource_id("code.release", &action["resource"])
+                .unwrap()
+        );
+    }
+    #[test]
+    fn release_tag_delegation_facts_refuse_an_artifact_swap() {
+        let mut action = release_tag_intent_fixture();
+        action["parameters"]["artifact_digest"] = json!(format!("sha256:{}", "e".repeat(64)));
+        assert!(delegation_facts(&action, &format!("sha256:{}", "a".repeat(64))).is_err());
+    }
+    #[test]
+    fn release_tag_delegation_facts_refuse_caller_resource_aliases() {
+        let mut action = release_tag_intent_fixture();
+        action["resource"]["id"] = json!("caller-approved-alias");
+        assert!(delegation_facts(&action, &format!("sha256:{}", "a".repeat(64))).is_err());
+    }
+    #[test]
+    fn release_tag_delegation_facts_refuse_moving_or_malformed_targets() {
+        for field in ["tag", "commit", "head"] {
+            let mut action = release_tag_intent_fixture();
+            match field {
+                "tag" => action["resource"]["tag"] = json!("v1.lock"),
+                "commit" => action["parameters"]["expected_merge_commit"] = json!("main"),
+                _ => action["parameters"]["expected_pr_head_commit"] = json!("refs/heads/main"),
+            };
+            assert!(
+                delegation_facts(&action, &format!("sha256:{}", "a".repeat(64))).is_err(),
+                "{field}"
+            );
+        }
+    }
+    #[test]
+    fn release_tag_delegation_facts_schema_requires_every_release_dimension() {
+        let action = release_tag_intent_fixture();
+        let facts = delegation_facts(&action, &format!("sha256:{}", "a".repeat(64))).unwrap();
+        for field in [
+            "release_tag",
+            "release_commit_sha",
+            "release_artifact_digest",
+        ] {
+            let mut changed = facts.clone();
+            changed["facts"].as_object_mut().unwrap().remove(field);
+            assert!(
+                veraxiv_contracts::validate("delegation-validation-request", &changed).is_err(),
+                "{field}"
+            );
+        }
+    }
     use super::*;
-
+    fn azure_task_fixture() -> (Value, AzureArtifactTargetConfig) {
+        let target = AzureArtifactTargetConfig {
+            account: "ownedaccount".into(),
+            container: "artifacts".into(),
+            environment: "sandbox".into(),
+        };
+        let digest = format!("sha256:{}", "a".repeat(64));
+        (
+            json!({"action_type":"artifact.publish","normalizer_id":"azure-blob-publish","normalizer_version":"1.0","parameters":{"content_digest":digest},"resource":{"provider":"azure","type":"blob_container","account":"ownedaccount","container":"artifacts","environment":"sandbox"},"artifact_refs":[{"id":"artifact","digest":digest}]}),
+            target,
+        )
+    }
+    #[test]
+    fn local_azure_task_requires_explicit_opt_in_and_installed_target() {
+        let (i, t) = azure_task_fixture();
+        assert!(local_azure_task_allowed(&i, Some(&t), true, "R4"));
+        assert!(!local_azure_task_allowed(&i, Some(&t), false, "R4"));
+        assert!(!local_azure_task_allowed(&i, None, true, "R4"));
+    }
+    #[test]
+    fn local_azure_task_requires_r4_and_sandbox() {
+        let (i, mut t) = azure_task_fixture();
+        assert!(!local_azure_task_allowed(&i, Some(&t), true, "R1"));
+        t.environment = "production".into();
+        let mut changed = i.clone();
+        changed["resource"]["environment"] = json!("production");
+        assert!(!local_azure_task_allowed(&changed, Some(&t), true, "R4"));
+    }
+    #[test]
+    fn local_azure_task_refuses_destination_and_resource_extension() {
+        let (i, t) = azure_task_fixture();
+        for field in [
+            "provider",
+            "type",
+            "account",
+            "container",
+            "environment",
+            "extra",
+        ] {
+            let mut changed = i.clone();
+            changed["resource"][field] = json!("other");
+            assert!(
+                !local_azure_task_allowed(&changed, Some(&t), true, "R4"),
+                "{field}"
+            );
+        }
+    }
+    #[test]
+    fn local_azure_task_refuses_operation_or_normalizer_substitution() {
+        let (i, t) = azure_task_fixture();
+        for field in ["action_type", "normalizer_id", "normalizer_version"] {
+            let mut changed = i.clone();
+            changed[field] = json!("other");
+            assert!(
+                !local_azure_task_allowed(&changed, Some(&t), true, "R4"),
+                "{field}"
+            );
+        }
+    }
+    #[test]
+    fn local_azure_task_refuses_artifact_substitution_missing_digest_and_expansion() {
+        let (i, t) = azure_task_fixture();
+        for refs in [
+            json!([]),
+            json!([{"id":"artifact","digest":format!("sha256:{}","b".repeat(64))}]),
+            json!([i["artifact_refs"][0].clone(), i["artifact_refs"][0].clone()]),
+        ] {
+            let mut changed = i.clone();
+            changed["artifact_refs"] = refs;
+            assert!(!local_azure_task_allowed(&changed, Some(&t), true, "R4"));
+        }
+        let mut changed = i.clone();
+        changed["parameters"] = json!({});
+        assert!(!local_azure_task_allowed(&changed, Some(&t), true, "R4"));
+    }
     fn key_history_fixture() -> Value {
         let public = SigningKey::from_bytes(&[91u8; 32])
             .verifying_key()
@@ -4000,11 +5644,174 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn kubernetes_observation_route_reaches_checked_native_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = fs::canonicalize("/tmp").unwrap().join(format!(
+            "vrx-s34-gateway-{}",
+            veraxiv_identity::store::fresh_id().unwrap()
+        ));
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = directory.join("observer.sock");
+        let owner = unsafe { libc::geteuid() };
+        let listener =
+            veraxiv_crypto::local_ipc::bind(socket.to_str().unwrap(), owner, None).unwrap();
+        // Controlled observation wire reply, not a decision/approval fixture.
+        let worker = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut peer = loop {
+                match listener.accept() {
+                    Ok((peer, _)) => break peer,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "registered route never reached its native peer"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            peer.set_nonblocking(false).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut frame = Vec::new();
+            loop {
+                let mut byte = [0u8; 1];
+                peer.read_exact(&mut byte).unwrap();
+                frame.push(byte[0]);
+                if frame.ends_with(b"\r\n\r\n{}") {
+                    break;
+                }
+            }
+            assert!(frame.starts_with(b"POST /v1/normalize/kubernetes-preconditions HTTP/1.1\r\n"));
+            assert!(frame.ends_with(b"\r\n\r\n{}"));
+            respond(
+                &mut peer,
+                200,
+                &json!({"observed":"distinct-native-wire-value"}),
+            );
+        });
+        let result = runner_local_with_peer(
+            socket.to_str().unwrap(),
+            owner,
+            None,
+            "/v1/normalize/kubernetes-preconditions",
+            &json!({}),
+        );
+        let joined = worker.join();
+        fs::remove_dir_all(directory).unwrap();
+        joined.unwrap();
+        assert_eq!(
+            result.unwrap(),
+            json!({"observed":"distinct-native-wire-value"})
+        );
+    }
     use std::os::unix::net::UnixStream;
 
     fn disposable_task_intent() -> Value {
         json!({"action_type":"database.write","normalizer_id":"postgres-destructive-sql","normalizer_version":"1.0",
         "resource":{"provider":"postgres","database":"veraxiv_disposable","schema":"app","table":"sessions","id":"app.sessions","environment":"sandbox"},"parameters":{"operation":"delete_rows"}})
+    }
+    fn kube_task() -> (Value, veraxiv_adapter_sdk::kubernetes::KubernetesTarget) {
+        let packet: Value = serde_json::from_str(include_str!(
+            "../../../../packages/sdk-go/testdata/kubernetes-normalization.json"
+        ))
+        .unwrap();
+        let intent = packet["response"]["proposal"].clone();
+        let resource = &intent["resource"];
+        let target=serde_json::from_value(json!({"cluster_id":resource["cluster_id"],"namespace":resource["namespace"],"deployment":resource["deployment"],"uid":resource["uid"],"environment":resource["environment"],"container":intent["parameters"]["container"],"image_repository":intent["parameters"]["image_repository"]})).unwrap();
+        (intent, target)
+    }
+    #[test]
+    fn local_kubernetes_task_requires_private_opt_in_and_r4() {
+        let (intent, target) = kube_task();
+        assert!(local_kubernetes_task_allowed(
+            &intent,
+            Some(&target),
+            true,
+            "R4"
+        ));
+        assert!(!local_kubernetes_task_allowed(
+            &intent,
+            Some(&target),
+            false,
+            "R4"
+        ));
+        assert!(!local_kubernetes_task_allowed(
+            &intent,
+            Some(&target),
+            true,
+            "R1"
+        ));
+    }
+    #[test]
+    fn local_kubernetes_task_requires_an_installed_target() {
+        let (intent, _) = kube_task();
+        assert!(!local_kubernetes_task_allowed(&intent, None, true, "R4"));
+    }
+    #[test]
+    fn local_kubernetes_task_binds_each_target_dimension() {
+        let (intent, target) = kube_task();
+        for field in [
+            "provider",
+            "type",
+            "cluster_id",
+            "namespace",
+            "deployment",
+            "uid",
+            "environment",
+        ] {
+            let mut altered = intent.clone();
+            altered["resource"][field] = json!("other");
+            assert!(!local_kubernetes_task_allowed(
+                &altered,
+                Some(&target),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn local_kubernetes_task_binds_container_and_repository() {
+        let (intent, target) = kube_task();
+        for field in ["container", "image_repository"] {
+            let mut altered = intent.clone();
+            altered["parameters"][field] = json!("other");
+            assert!(!local_kubernetes_task_allowed(
+                &altered,
+                Some(&target),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn local_kubernetes_task_refuses_action_or_normalizer_substitution() {
+        let (intent, target) = kube_task();
+        for field in ["action_type", "normalizer_id", "normalizer_version"] {
+            let mut altered = intent.clone();
+            altered[field] = json!("other");
+            assert!(!local_kubernetes_task_allowed(
+                &altered,
+                Some(&target),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn local_kubernetes_task_cannot_enable_a_production_target() {
+        let (mut intent, mut target) = kube_task();
+        intent["resource"]["environment"] = json!("production");
+        target.environment = "production".into();
+        assert!(!local_kubernetes_task_allowed(
+            &intent,
+            Some(&target),
+            true,
+            "R4"
+        ));
     }
     #[test]
     fn local_postgres_task_requires_explicit_configuration() {
@@ -4052,7 +5859,7 @@ mod tests {
     #[test]
     fn local_postgres_task_refuses_other_normalizer() {
         let mut v = disposable_task_intent();
-        v["normalizer_id"] = json!("unsupported-provider-action");
+        v["normalizer_id"] = json!("github-merge");
         assert!(!local_task_action_allowed(&v, true, "R4"));
     }
     #[test]
@@ -4118,6 +5925,35 @@ mod tests {
         assert!(!valid_action_id("../other"));
         assert!(!valid_action_id("_leading"));
         assert!(!valid_action_id(&"a".repeat(129)));
+    }
+
+    #[test]
+    fn cloudrun_observation_is_exact_and_bound_to_requested_target() {
+        let native = json!({"project":"sandbox-a","region":"us-central1","service":"api"});
+        let observation = json!({
+            "target":{"project":"sandbox-a","location":"us-central1","service":"api"},
+            "expected_current_image":format!("us-central1-docker.pkg.dev/sandbox-a/app/api@sha256:{}", "a".repeat(64)),
+            "expected_generation":"7",
+            "expected_etag":"etag-7",
+            "expected_serving_revision":"api-00006-old"
+        });
+        let parsed = parse_cloudrun_preconditions(&observation, &native).unwrap();
+        assert_eq!(parsed.generation, "7");
+        assert_eq!(parsed.serving_revision, "api-00006-old");
+
+        let mut wrong_target = observation.clone();
+        wrong_target["target"]["project"] = json!("other-project");
+        assert_eq!(
+            parse_cloudrun_preconditions(&wrong_target, &native).err(),
+            Some(Error::Forbidden)
+        );
+
+        let mut extra_field = observation.clone();
+        extra_field["caller_claim"] = json!(true);
+        assert_eq!(
+            parse_cloudrun_preconditions(&extra_field, &native).err(),
+            Some(Error::Request)
+        );
     }
 
     #[test]
@@ -4315,5 +6151,280 @@ mod local_application_secret_task_tests {
             true,
             "R4"
         ));
+    }
+}
+
+#[cfg(test)]
+mod release_source_policy_tests {
+    use super::*;
+    fn action() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../tests/product/fixtures/github-new-release-intent.json"
+        ))
+        .unwrap()
+    }
+    #[test]
+    fn release_source_policy_requires_a_private_installed_profile() {
+        assert!(!release_source_policy_matches(
+            &action(),
+            &["release.readiness"],
+            false
+        ));
+        assert!(release_source_policy_matches(
+            &action(),
+            &["release.readiness"],
+            true
+        ));
+    }
+    #[test]
+    fn release_source_policy_cannot_omit_source_evidence_even_with_other_facts() {
+        for facts in [
+            vec![],
+            vec!["ci.result"],
+            vec!["artifact.provenance", "task.requirements"],
+        ] {
+            assert!(!release_source_policy_matches(&action(), &facts, true));
+        }
+    }
+    #[test]
+    fn release_source_policy_cannot_substitute_similar_or_advisory_fact_names() {
+        for fact in [
+            "release.ready",
+            "release.readiness.advisory",
+            "Release.Readiness",
+            "model.signal",
+        ] {
+            assert!(!release_source_policy_matches(&action(), &[fact], true));
+        }
+    }
+    #[test]
+    fn release_source_policy_accepts_additional_requirements_without_weakening_source_requirement()
+    {
+        assert!(release_source_policy_matches(
+            &action(),
+            &["release.readiness", "task.requirements", "qa.result"],
+            true
+        ));
+        assert!(!release_source_policy_matches(
+            &action(),
+            &["release.readiness", "release.readiness"],
+            true
+        ));
+    }
+    #[test]
+    fn release_source_policy_does_not_change_other_action_contracts() {
+        for action_type in ["code.merge", "secret.read", "local.conformance"] {
+            assert!(release_source_policy_matches(
+                &json!({"action_type":action_type}),
+                &[],
+                false
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod managed_merge_source_policy_tests {
+    use super::*;
+    fn intent() -> Value {
+        json!({"action_type":"code.merge","normalizer_id":"github-merge","normalizer_version":"1.1"})
+    }
+    fn adapters() -> HashMap<String, AdapterConfig> {
+        HashMap::from([(
+            "github-merge:1.1".into(),
+            AdapterConfig {
+                adapter_id: "github-merge".into(),
+                version: "1.1".into(),
+                audience: "veraxiv-github-managed-merge-adapter".into(),
+            },
+        )])
+    }
+    #[test]
+    fn exact_private_selection_requires_the_managed_version_and_audience() {
+        assert!(managed_merge_selected(&adapters(), &intent()));
+        assert!(!managed_merge_selected(&HashMap::new(), &intent()));
+    }
+    #[test]
+    fn review_only_legacy_and_other_adapter_selection_are_not_promoted() {
+        for field in ["audience", "version", "adapter_id"] {
+            let mut a = adapters();
+            let c = a.get_mut("github-merge:1.1").unwrap();
+            match field {
+                "audience" => c.audience = "veraxiv-github-adapter".into(),
+                "version" => c.version = "1.0".into(),
+                _ => c.adapter_id = "github-new-release-tag".into(),
+            };
+            assert!(!managed_merge_selected(&a, &intent()));
+        }
+    }
+    #[test]
+    fn workload_cannot_change_action_type_or_normalizer_to_select_source() {
+        for field in ["action_type", "normalizer_id", "normalizer_version"] {
+            let mut a = intent();
+            a[field] = json!("other");
+            assert!(!managed_merge_selected(&adapters(), &a));
+        }
+    }
+    #[test]
+    fn selected_managed_source_cannot_omit_its_installed_roots() {
+        assert!(!managed_merge_source_policy_matches(
+            true,
+            &["github.merge.readiness"],
+            false
+        ));
+        assert!(managed_merge_source_policy_matches(
+            true,
+            &["github.merge.readiness"],
+            true
+        ));
+    }
+    #[test]
+    fn selected_managed_policy_requires_exactly_one_original_source_fact() {
+        for required in [
+            vec![],
+            vec!["github.merge.readiness", "github.merge.readiness"],
+            vec!["ci.result", "artifact.provenance"],
+        ] {
+            assert!(!managed_merge_source_policy_matches(true, &required, true));
+        }
+    }
+    #[test]
+    fn similarly_named_advisory_model_or_release_facts_cannot_substitute() {
+        for fact in [
+            "github.merge.readiness.advisory",
+            "github.readiness",
+            "release.readiness",
+            "model.signal",
+            "GitHub.Merge.Readiness",
+        ] {
+            assert!(!managed_merge_source_policy_matches(true, &[fact], true));
+        }
+    }
+    #[test]
+    fn extra_required_facts_remain_required_and_review_selection_keeps_existing_behavior() {
+        assert!(managed_merge_source_policy_matches(
+            true,
+            &["github.merge.readiness", "task.requirements", "qa.result"],
+            true
+        ));
+        assert!(managed_merge_source_policy_matches(false, &[], false));
+        assert!(managed_merge_source_policy_matches(
+            false,
+            &["task.requirements"],
+            false
+        ));
+    }
+}
+
+#[cfg(test)]
+mod managed_merge_task_attachment_tests {
+    use super::*;
+    fn fixture() -> (Value, GitHubManagedMergeEvidenceConfig) {
+        let mut p: Value = serde_json::from_str(include_str!(
+            "../../../../tests/product/fixtures/github-managed-merge-credential-target.json"
+        ))
+        .unwrap();
+        p["metadata"]["target"]["tenant_id"] = json!("tenant-local");
+        p["metadata"]["target"]["organization_id"] = json!("org-local");
+        p["metadata"]["target"]["environment"] = json!("sandbox");
+        let source:GitHubManagedMergeEvidenceConfig=serde_json::from_value(json!({"profile":p["metadata"],"source":{"issuer":"source-a","key_id":"key-a","source_id":"source-a","collector_identity":"collector-a","maximum_ttl_seconds":60},"configuration":{"writer_profile_path":"/private/writer.json","observer_profile_path":"/private/observer.json","trust_path":"/private/trust.json"}})).unwrap();
+        let refs=[veraxiv_adapter_sdk::github_merge_profile::RuntimeRole::Writer,veraxiv_adapter_sdk::github_merge_profile::RuntimeRole::Observer].into_iter().map(|r|json!({"id":source.profile.context_reference_id(r).unwrap(),"digest":format!("sha256:{}","b".repeat(64))})).collect::<Vec<_>>();
+        (
+            json!({"action_type":"code.merge","normalizer_id":"github-merge","normalizer_version":"1.1","resource":{"provider":"github","type":"pull_request","owner":"veraxiv","repository":"platform","pr_number":42,"base_branch":"main","environment":"sandbox"},"parameters":{"head_commit":"c".repeat(40),"merge_method":"merge"},"context_refs":refs}),
+            source,
+        )
+    }
+    #[test]
+    fn exact_local_attachment_requires_explicit_opt_in_installed_profile_and_r4() {
+        let (i, s) = fixture();
+        assert!(local_managed_merge_task_allowed(&i, Some(&s), true, "R4"));
+        assert!(!local_managed_merge_task_allowed(&i, Some(&s), false, "R4"));
+        assert!(!local_managed_merge_task_allowed(&i, None, true, "R4"));
+        assert!(!local_managed_merge_task_allowed(&i, Some(&s), true, "R1"));
+    }
+    #[test]
+    fn legacy_review_or_other_normalizers_cannot_reuse_attachment() {
+        let (i, s) = fixture();
+        for field in ["action_type", "normalizer_id", "normalizer_version"] {
+            let mut bad = i.clone();
+            bad[field] = json!("other");
+            assert!(!local_managed_merge_task_allowed(
+                &bad,
+                Some(&s),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn attachment_refuses_target_substitution_extra_fields_and_unsafe_pr() {
+        let (i, s) = fixture();
+        for (field, v) in [
+            ("repository", json!("other")),
+            ("owner", json!("other")),
+            ("base_branch", json!("other")),
+            ("environment", json!("production")),
+            ("pr_number", json!(0)),
+            ("extra", json!("injected")),
+        ] {
+            let mut bad = i.clone();
+            bad["resource"][field] = v;
+            assert!(!local_managed_merge_task_allowed(
+                &bad,
+                Some(&s),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn attachment_refuses_zero_moving_head_extra_parameters_and_unknown_method() {
+        let (i, s) = fixture();
+        for (field, v) in [
+            ("head_commit", json!("0".repeat(40))),
+            ("head_commit", json!("main")),
+            ("merge_method", json!("force")),
+            ("credential", json!("forbidden")),
+        ] {
+            let mut bad = i.clone();
+            bad["parameters"][field] = v;
+            assert!(!local_managed_merge_task_allowed(
+                &bad,
+                Some(&s),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn attachment_requires_exact_distinct_role_reference_ids() {
+        let (i, s) = fixture();
+        for variant in ["missing", "duplicate", "unknown", "extra"] {
+            let mut bad = i.clone();
+            let refs = bad["context_refs"].as_array_mut().unwrap();
+            match variant {
+                "missing" => {
+                    refs.pop();
+                }
+                "duplicate" => refs[1] = refs[0].clone(),
+                "unknown" => refs[0]["id"] = json!("caller-alias"),
+                _ => refs.push(json!({"id":"extra","digest":"sha256:".to_owned()+&"a".repeat(64)})),
+            };
+            assert!(!local_managed_merge_task_allowed(
+                &bad,
+                Some(&s),
+                true,
+                "R4"
+            ));
+        }
+    }
+    #[test]
+    fn attachment_cannot_promote_unpinned_or_foreign_installed_source() {
+        let (i, mut s) = fixture();
+        s.profile.writer.credential_public_key_sha256 = None;
+        assert!(!local_managed_merge_task_allowed(&i, Some(&s), true, "R4"));
+        let (i, mut s) = fixture();
+        s.profile.target.tenant_id = "foreign".into();
+        assert!(!local_managed_merge_task_allowed(&i, Some(&s), true, "R4"));
     }
 }

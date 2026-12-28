@@ -6,6 +6,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {withInstallationLock,assertNoCertificatePending} from './operation-lock.mjs';
+import {summaryOptions,validSummary,checkSummaryInputs,installSummary} from './local-summary.mjs';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const format = 'veraxiv-local-installation/1';
@@ -14,14 +16,24 @@ const secretNames = ['POSTGRES_PASSWORD','VERAXIV_CONTROL_DB_PASSWORD','VERAXIV_
 export const help = `Veraxiv local product launcher (Node 22+, OpenSSL, Docker Compose)
 Usage: node tools/distribution/veraxiv.mjs COMMAND --state /absolute/private/directory
   init          Create a NEW local installation; never overwrites existing state
-                --web-port 5173 --idp-port 8443 --db-port 55432
+                --edition oss|cloud-local --web-port 5173 --idp-port 8443 --db-port 55432
                 --agent-hosts enables local MCP issuer; requires Docker host networking
+                --local-summary --model-volume EXISTING_PRELOADED_VOLUME opts into pinned offline Qwen; separate human enablement required
   build         Build selected images and record their exact local image IDs
   up            Start built images, without rebuilding or deleting volumes
   status        Show this installation's service status
   down          Stop this installation; preserve all volumes and credentials
   agent ...     Invoke the existing local workload CLI (target, task-digest, etc.)
   mcp           Run host-owned stdio MCP; no startup/build or diagnostics on stdout
+  manifest-plan Inspect manifest schema/history; never activates or applies migrations
+  manifest-reconcile Read schema/history after the upgrade DB lock; preserves maintenance
+  upgrade-plan  Inspect additive Community migrations without changing data
+  upgrade       Apply supported migrations transactionally; retain volumes/keys
+  backup        Cold snapshot this installation: --state PATH --out NEW_PRIVATE_DIRECTORY
+  restore       Restore into new state/volumes: --state NEW_PATH --from PRIVATE_BACKUP
+  certificate-status   Inspect local TLS validity and public fingerprint
+  certificate-renew    Rotate local TLS pair while the installation is stopped
+  certificate-recover Recover an interrupted local rotation; keep services stopped
   host-config   Print a credential-free stdio registration entry for Codex/Claude
   info          Show URLs and private credential location, never secret values
   config-check  Parse selected Compose configuration without printing credentials
@@ -33,12 +45,15 @@ export function parseArgs(argv) {
     const a=argv[i];
     if(a==='--'){rest.push(...argv.slice(i+1));break;}
     if(a==='--agent-hosts'){if(options.agentHosts)throw Error('DUPLICATE_OPTION');options.agentHosts=true;continue;}
-    const fields={'--state':'state','--web-port':'webPort','--idp-port':'idpPort','--db-port':'dbPort'};
+    if(a==='--local-summary'){if(options.localSummary)throw Error('DUPLICATE_OPTION');options.localSummary=true;continue;}
+    const fields={'--state':'state','--edition':'edition','--web-port':'webPort','--idp-port':'idpPort','--db-port':'dbPort','--out':'out','--from':'from','--model-volume':'modelVolume'};
     if(Object.hasOwn(fields,a)) { const key=fields[a];if(options[key]!==undefined||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('INVALID_OPTION');options[key]=argv[++i]; }
     else if(command==='agent'){rest.push(...argv.slice(i));break;}
     else throw Error('UNKNOWN_OPTION');
   }
-  if(command!=='init'&&Object.keys(options).some(k=>k!=='state'))throw Error('INSTALLATION_OPTIONS_ARE_IMMUTABLE');
+  const permitted=command==='backup'?['state','out']:command==='restore'?['state','from']:['state'];
+  if(command!=='init'&&Object.keys(options).some(k=>!permitted.includes(k)))throw Error('INSTALLATION_OPTIONS_ARE_IMMUTABLE');
+  if(command==='init'&&(options.out||options.from))throw Error('INVALID_OPTION');
   return {command,options,rest};
 }
 function nonRootIds() {
@@ -77,7 +92,8 @@ export async function run(binary,args,{quiet=false,env=process.env,cwd=root,capt
 }
 export async function initialize(options,{command=run}={}) {
   const state=statePath(options.state),{uid,gid}=nonRootIds();
-  const edition='oss';
+  const edition=options.edition??'oss';if(!['oss','cloud-local'].includes(edition))throw Error('INVALID_EDITION');
+  const summary=summaryOptions(options);if(summary)await checkSummaryInputs(summary,command);
   const ports=[options.webPort??'5173',options.idpPort??'8443',options.dbPort??'55432'].map(v=>{if(!/^\d{4,5}$/.test(String(v))||Number(v)<1024||Number(v)>65535)throw Error('INVALID_PORT');return Number(v);});
   if(new Set(ports).size!==3)throw Error('PORTS_MUST_DIFFER');
   // Parent must already exist. Refuse symlinked directory ancestors before writing secrets.
@@ -91,16 +107,17 @@ export async function initialize(options,{command=run}={}) {
   await fs.chmod(path.join(state,'identity.local.key'),0o600);
   await fs.chmod(path.join(state,'identity.local.crt'),0o644);
   const bind=(name,target)=>({type:'bind',source:path.join(state,name),target,read_only:true,bind:{create_host_path:false}});
-  const overlay={services:{control:{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},'local-identity-human-trust':{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},'local-human-trust':{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},caddy:{volumes:[bind('identity.local.crt','/run/secrets/identity.crt'),bind('identity.local.key','/run/secrets/identity.key')]}}};
+  const overlay={services:{control:{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},'local-identity-human-trust':{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},'local-delegation-human-trust':{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},'local-human-trust':{volumes:[bind('identity.local.crt','/run/secrets/local-idp-ca.crt')]},caddy:{volumes:[bind('identity.local.crt','/run/secrets/identity.crt'),bind('identity.local.key','/run/secrets/identity.key')]}}};
   const imageGroups={
     'veraxiv-postgres':['database','postgres-socket-init','target-socket-init','disposable-target'],
-    'veraxiv-local-identity':['local-workload-init','identity','local-workload-provision','local-agent-cli','delegation','local-delegation-provision','runner','gateway','transparency-log','receipt-worker'],
-    'veraxiv-control':['control','local-human-trust','local-identity-human-trust'],
+    'veraxiv-local-identity':['local-workload-init','identity','local-workload-provision','local-agent-cli','delegation','human-grants','local-delegation-provision','runner','gateway','transparency-log','receipt-worker'],
+    'veraxiv-control':['control','local-human-trust','local-identity-human-trust','local-delegation-human-trust'],
     'veraxiv-web':['web'],'veraxiv-local-proxy':['caddy']
   };
   if(descriptor.agentHosts){imageGroups['veraxiv-local-identity'].push('local-mcp-issuer');imageGroups['veraxiv-mcp']=['local-mcp'];}
   for(const [image,names] of Object.entries(imageGroups))for(const name of names)overlay.services[name]={...overlay.services[name],image:image+':'+descriptor.project};
   await writeNew(path.join(state,'private.compose.json'),JSON.stringify(overlay,null,2)+'\n');
+  if(summary){await installSummary(descriptor,state,overlay,summary,command);await fs.writeFile(path.join(state,'private.compose.json'),JSON.stringify(overlay,null,2)+'\n',{mode:0o600});descriptor.localSummary=summary;}
   // Written last: an interrupted initialization cannot be mistaken for a ready installation.
   await writeNew(path.join(state,'installation.json'),JSON.stringify(descriptor,null,2)+'\n');return descriptor;
 }
@@ -109,11 +126,13 @@ export async function load(state) {
   for(const name of configFiles.filter(n=>n!=='identity.local.crt'))await owned(path.join(state,name));
   const cert=await fs.lstat(path.join(state,'identity.local.crt'));if(!cert.isFile()||cert.isSymbolicLink()||cert.uid!==process.getuid()||(cert.mode&0o022)!==0)throw Error('CERTIFICATE_NOT_OWNED_READONLY');
   const d=JSON.parse(await readPrivate(path.join(state,'installation.json'))),ids=nonRootIds();
-  if(d.format!==format||!/^veraxiv-[a-f0-9]{12}$/.test(d.project)||d.edition!=='oss'||d.uid!==ids.uid||d.gid!==ids.gid||typeof d.agentHosts!=='boolean'||!d.ports||Object.values(d.ports).length!==3||new Set(Object.values(d.ports)).size!==3||Object.values(d.ports).some(v=>!Number.isInteger(v)||v<1024||v>65535))throw Error('INSTALLATION_DESCRIPTOR_INVALID');
+  if(d.format!==format||!/^veraxiv-[a-f0-9]{12}$/.test(d.project)||!['oss','cloud-local'].includes(d.edition)||d.uid!==ids.uid||d.gid!==ids.gid||typeof d.agentHosts!=='boolean'||!d.ports||Object.values(d.ports).length!==3||new Set(Object.values(d.ports)).size!==3||Object.values(d.ports).some(v=>!Number.isInteger(v)||v<1024||v>65535))throw Error('INSTALLATION_DESCRIPTOR_INVALID');
+  if(d.localSummary!==undefined){if(d.edition!=='oss'||!validSummary(d.localSummary))throw Error('INSTALLATION_DESCRIPTOR_INVALID');await owned(path.join(state,'local-summary-catalog.json'));}
   return {...d,state};
 }
 export function composeArgs(d,{locked=false}={}) {
   const args=['compose','--parallel','1','--profile','tools','--project-directory',path.join(root,'deploy/local'),'--env-file',path.join(d.state,'local.env'),'-p',d.project,'-f',path.join(root,'deploy/local/compose.yaml'),'-f',path.join(root,'deploy/local/postgres-target.compose.yaml')];
+  if(d.edition==='cloud-local')args.push('-f',path.join(root,'deploy/cloud-local/compose.yaml'));
   if(d.agentHosts)args.push('-f',path.join(root,'deploy/local/mcp.compose.yaml'),'--profile','agent-hosts');
   args.push('-f',path.join(d.state,'private.compose.json'));
   if(locked)args.push('-f',path.join(d.state,'images.compose.json'));
@@ -145,11 +164,28 @@ async function lockImages(d) {
 export async function main(argv=process.argv.slice(2)) {
   const {command,options,rest}=parseArgs(argv);if(['help','--help','-h'].includes(command)){console.log(help);return;}
   if(command==='init'){const d=await initialize(options);console.log('Created '+d.edition+' installation '+d.project+'.\nPrivate state: '+options.state+'\nNext: build, up, then info. Enroll authenticator and trust the local certificate explicitly.');return;}
+  if(command==='restore'){const {restore}=await import('./recovery.mjs');console.log(JSON.stringify(await restore(options.from,options.state),null,2));return;}
   const d=await load(options.state),env=composeEnv();
-  if(command==='info'){console.log('Edition: '+d.edition+' (local development)\nProject: '+d.project+'\nWebsite/dashboard: http://localhost:'+d.ports.web+'\nIdentity: https://identity.localhost:'+d.ports.identity+'\nCredentials: '+path.join(d.state,'local.env')+' (private; never paste into chat)\nCertificate: '+path.join(d.state,'identity.local.crt')+'\nHuman accounts: operator, reviewer, publisher; enroll an authenticator on first login.\nModel providers remain unconfigured.');return;}
+  if(['certificate-status','certificate-renew','certificate-recover'].includes(command)){
+    const certificate=await import('./certificate.mjs');console.log(JSON.stringify(await certificate[command.slice('certificate-'.length)==='status'?'status':command.endsWith('renew')?'renew':'recover'](options.state),null,2));return;
+  }
+  if(command==='manifest-plan'){const manifest=await import('./manifest-plan.mjs');console.log(JSON.stringify(await manifest.plan(options.state),null,2));return;}
+  if(command==='manifest-reconcile'){const manifest=await import('./manifest-plan.mjs');console.log(JSON.stringify(await manifest.reconcile(options.state),null,2));return;}
+  if(['upgrade-plan','upgrade'].includes(command)){const u=await import('./upgrade.mjs');console.log(JSON.stringify(await u[command==='upgrade'?'upgrade':'plan'](options.state),null,2));return;}
+  if(command==='backup'){const {backup}=await import('./recovery.mjs');console.log(JSON.stringify(await backup(options.state,options.out),null,2));return;}
+  if(['build','up','down'].includes(command))return withInstallationLock(d.state,'launcher-'+command,async()=>{
+    if(command!=='down')await assertNoCertificatePending(d.state);return dispatch(d,command,options,rest);
+  });
+  if(['build','up','down','agent','mcp'].includes(command)){try{await fs.lstat(path.join(d.state,'maintenance.lock'));throw Error('INSTALLATION_MAINTENANCE_IN_PROGRESS');}catch(e){if(e.code!=='ENOENT')throw e;}}
+  if(['agent','mcp'].includes(command))await assertNoCertificatePending(d.state);
+  return dispatch(d,command,options,rest);
+}
+async function dispatch(d,command,options,rest){
+  const env=composeEnv();
+  if(command==='info'){console.log('Edition: '+d.edition+' (local development)\nProject: '+d.project+'\nWebsite/dashboard: http://localhost:'+d.ports.web+'\nIdentity: https://identity.localhost:'+d.ports.identity+'\nCredentials: '+path.join(d.state,'local.env')+' (private; never paste into chat)\nCertificate: '+path.join(d.state,'identity.local.crt')+'\nHuman accounts: operator, reviewer, publisher; enroll an authenticator on first login.\n'+(d.localSummary?'Local Qwen advisory profile installed; human signed configuration must enable it. Cloud providers remain unconfigured.':'Models and paid providers remain unconfigured.'));return;}
   if(command==='host-config'){console.log(JSON.stringify(hostConfig(d),null,2));return;}
   if(command==='config-check'){await run('docker',[...composeArgs(d),'config','--quiet'],{env,quiet:true});console.log('Selected Compose configuration parsed. No services started.');return;}
-  if(command==='build'){const c=JSON.parse(await run('docker',[...composeArgs(d),'config','--format','json'],{env,capture:true})),plan=buildPlan(c);if(plan.pull.length)await run('docker',[...composeArgs(d),'pull',...plan.pull],{env});await run('docker',[...composeArgs(d),'build',...plan.build],{env});await lockImages(d);console.log('Built images recorded for this installation.');return;}
+  if(command==='build'){if(d.localSummary)await checkSummaryInputs(d.localSummary,run);const c=JSON.parse(await run('docker',[...composeArgs(d),'config','--format','json'],{env,capture:true})),plan=buildPlan(c);const pull=plan.pull.filter(name=>!d.localSummary||name!=='advisory-model');if(pull.length)await run('docker',[...composeArgs(d),'pull',...pull],{env});await run('docker',[...composeArgs(d),'build',...plan.build],{env});await lockImages(d);console.log('Built images recorded for this installation.');return;}
   if(!['up','down','status','agent','mcp'].includes(command))throw Error('UNKNOWN_COMMAND');
   const locked=['up','agent','mcp'].includes(command);
   if(locked)await readPrivate(path.join(d.state,'images.compose.json'));

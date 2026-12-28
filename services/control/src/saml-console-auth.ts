@@ -1,7 +1,8 @@
-import {samlSessionBinding,samlProviderDigest} from './saml-session-binding.js';
+import {samlSessionBinding,samlProviderDigest,type SamlSessionBinding} from './saml-session-binding.js';
 import {inflateRawSync} from 'node:zlib';
 import {DOMParser} from '@xmldom/xmldom';
-import type {SamlProtocolStore} from './saml-protocol-store.js';
+import {validSamlRevocationGeneration,type SamlProtocolStore} from './saml-protocol-store.js';
+import type {SamlLogoutEvidence} from './browser-session-store.js';
 import {rejectDuplicateJsonKeys} from './strict-json.js';
 import {samlSpSigningFromEnvironment,validateSamlSpSigning,type SamlSpSigning} from './saml-sp-signing.js';
 import { lstatSync, readFileSync } from "node:fs";
@@ -33,8 +34,16 @@ export type SamlConsoleConfig = Readonly<{
   idpInitiatedLogout?:boolean;
 }>;
 
-type Transaction = Readonly<{ bindingHash: string; expiresAt: number;requestId?:string }>;
+type Transaction = Readonly<{ bindingHash: string; expiresAt: number;requestId?:string;revocationGeneration?:string }>;
 type SamlProtocol = Pick<SAML, "getAuthorizeUrlAsync" | "validatePostResponseAsync">;
+
+/** Trusted deployment adapter. Admission must check the fence and persist the
+ * session in one transaction, and logout must bind revocation to its evidence. */
+export interface SamlFencedSessions {
+  loginGeneration(providerDigest:string):Promise<string>;
+  establish(response:ServerResponse,issuer:string,subject:string,binding:SamlSessionBinding,generation:string):Promise<void>;
+  revoke(providerDigest:string,issuer:string,subject:string,indices:readonly string[],evidence:SamlLogoutEvidence):Promise<void>;
+}
 
 /** One statically configured IdP. SAML attributes never supply tenant or role authority. */
 export class SamlConsoleAuthenticator {
@@ -54,8 +63,10 @@ export class SamlConsoleAuthenticator {
     private readonly sessions: OidcBrowserAuthenticator,
     protocol?: SamlProtocol,
     private readonly protocolStore?:SamlProtocolStore,
+    private readonly fencedSessions?:SamlFencedSessions,
   ) {
     validateConfig(config);
+    if(fencedSessions&&!protocolStore)throw Error("SAML_FENCED_SESSIONS_REQUIRE_DURABLE_RELAY");
     if(config.idpLogoutUrl&&(!config.signing||!protocolStore))throw Error("SAML_LOGOUT_PROTECTED_CONFIGURATION_REQUIRED");
     this.publicHost = new URL(config.publicOrigin).host;
     this.startPath=config.id?`/auth/saml/${config.id}/start`:START_PATH;
@@ -100,6 +111,8 @@ export class SamlConsoleAuthenticator {
     const binding = randomToken(32);
     const transaction={bindingHash:digest(binding),expiresAt:Date.now()+TRANSACTION_TTL_MS};
     try {
+      const generation=this.fencedSessions?await this.fencedSessions.loginGeneration(samlProviderDigest(this.config)):undefined;
+      if(this.fencedSessions&&!validSamlRevocationGeneration(generation))throw Error('SAML_RELAY_GENERATION_INVALID');
       const location = await this.protocol.getAuthorizeUrlAsync(relayState, undefined, {});
       const destination = new URL(location);
       const endpoint=new URL(this.config.entryPoint);
@@ -109,7 +122,7 @@ export class SamlConsoleAuthenticator {
         const bytes=Buffer.from(encoded,'base64');if(bytes.toString('base64')!==encoded)throw Error('SAML_REQUEST_INVALID');
         const xml=inflateRawSync(bytes,{maxOutputLength:32768}).toString('utf8'),document=new DOMParser().parseFromString(xml,'text/xml'),element=document.documentElement;
         const requestId=element?.getAttribute('ID');if(element?.localName!=='AuthnRequest'||element.namespaceURI!=='urn:oasis:names:tc:SAML:2.0:protocol'||!requestId||!/^[A-Za-z0-9_-]{1,256}$/.test(requestId))throw Error('SAML_REQUEST_INVALID');
-        await this.protocolStore.putRelay(relayState,{...transaction,requestId});
+        await this.protocolStore.putRelay(relayState,{...transaction,requestId,...(generation===undefined?{}:{revocationGeneration:generation})});
       }else this.transactions.set(relayState,transaction);
       response.writeHead(302, {
         location: destination.href,
@@ -137,6 +150,8 @@ export class SamlConsoleAuthenticator {
       if(!binding)return this.fail(response);
       const transaction=this.protocolStore?await this.protocolStore.consumeRelay(relayState,digest(binding)):this.transactions.get(relayState);
       if (!transaction || transaction.expiresAt <= Date.now() || !constantTimeEqual(transaction.bindingHash, digest(binding))) return this.fail(response);
+      const generation=transaction.revocationGeneration;
+      if(this.fencedSessions?!validSamlRevocationGeneration(generation):generation!==undefined)return this.fail(response);
       if(!this.protocolStore)this.transactions.delete(relayState);
       let protocol=this.protocol;
       if(this.protocolStore){
@@ -147,7 +162,13 @@ export class SamlConsoleAuthenticator {
       const profile: Profile | null = validated.profile;
       if (validated.loggedOut || !profile || profile.issuer !== this.config.idpIssuer
         || typeof profile.nameID !== "string" || profile.nameID.length < 1 || profile.nameID.length > 512) return this.fail(response);
-      await this.sessions.establishFederatedSession(response, profile.issuer, profile.nameID,samlSessionBinding(this.config,profile));
+      const sessionBinding=samlSessionBinding(this.config,profile);
+      if(this.fencedSessions){
+        if(generation===undefined)return this.fail(response);
+        await this.fencedSessions.establish(response,profile.issuer,profile.nameID,sessionBinding,generation);
+      }else{
+        await this.sessions.establishFederatedSession(response,profile.issuer,profile.nameID,sessionBinding);
+      }
       return true;
     } catch {
       return this.fail(response);
@@ -176,7 +197,10 @@ export class SamlConsoleAuthenticator {
       const encoded=fields.get('SAMLRequest'),relay=fields.get('RelayState')??'';if(!encoded||encoded.length>45000||relay.length>128)throw Error('SAML_LOGOUT_INVALID');const xml=Buffer.from(encoded,'base64');if(xml.toString('base64')!==encoded||xml.length>32768)throw Error('SAML_LOGOUT_INVALID');
       const protocol=createSamlProtocol(this.config,this.protocolStore.requestCache,'logout'),validated=await protocol.validatePostRequestAsync({SAMLRequest:encoded});if(!validated.loggedOut)throw Error('SAML_LOGOUT_INVALID');
       const facts=validateIdpLogoutFields(xml.toString('utf8'),this.config);if(validated.profile.issuer!==this.config.idpIssuer||validated.profile.nameID!==facts.subject||validated.profile.ID!==facts.requestId)throw Error('SAML_LOGOUT_INVALID');
-      await this.sessions.revokeSamlIdentity(samlProviderDigest(this.config),this.config.idpIssuer,facts.subject,facts.indices,{requestId:facts.requestId,requestDigest:'sha256:'+createHash('sha256').update(xml).digest('hex'),xmlBase64:encoded,issuedAt:facts.issuedAt});
+      const providerDigest=samlProviderDigest(this.config);
+      const evidence={requestId:facts.requestId,requestDigest:'sha256:'+createHash('sha256').update(xml).digest('hex'),xmlBase64:encoded,issuedAt:facts.issuedAt};
+      if(this.fencedSessions)await this.fencedSessions.revoke(providerDigest,this.config.idpIssuer,facts.subject,facts.indices,evidence);
+      else await this.sessions.revokeSamlIdentity(providerDigest,this.config.idpIssuer,facts.subject,facts.indices,evidence);
       const location=await protocol.getLogoutResponseUrlAsync(validated.profile,relay,{},true),destination=new URL(location),endpoint=new URL(this.config.idpLogoutUrl);if(destination.origin!==endpoint.origin||destination.pathname!==endpoint.pathname||destination.username||destination.password||destination.hash)throw Error('SAML_LOGOUT_INVALID');
       response.writeHead(303,{location:destination.href,'cache-control':'no-store','referrer-policy':'no-referrer'});response.end();return true;
     }catch{return this.fail(response);}

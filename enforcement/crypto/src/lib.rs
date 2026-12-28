@@ -1,10 +1,13 @@
 //! RFC8785 and domain-separated cryptographic facts. These primitives never
 //! authenticate a principal, consume a permit, or authorize a managed action.
 //! Schema bindings must be qualified before use at an execution boundary.
-pub mod custody;
-pub mod signing;
-pub mod history;
 pub mod advisory_evidence;
+pub mod connection_configuration;
+pub mod connection_configuration_witness;
+pub mod custody;
+pub mod generic_contracts;
+pub mod history;
+pub mod signing;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
@@ -17,31 +20,31 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fmt};
 
-pub mod telemetry;
-pub mod local_ipc;
-pub mod original_assertion;
+pub mod advisory_summary;
+pub mod approval_channel_binding;
+pub mod approval_channel_binding_witness;
+pub mod choice_decision;
 pub mod console_access;
 pub mod console_access_witness;
-pub mod console_root_witness;
-pub mod membership_invitation;
-pub mod membership_invitation_witness;
 pub mod console_ownership;
 pub mod console_ownership_witness;
 pub mod console_root_authority;
+pub mod console_root_witness;
+pub mod decision_worker;
+pub mod fleet_policy_installation;
+pub mod local_ipc;
+pub mod membership_invitation;
+pub mod membership_invitation_witness;
+pub mod model_redaction;
+pub mod organization_lifecycle;
+pub mod organization_retirement_witness;
+pub mod original_assertion;
 pub mod runtime_configuration;
 pub mod runtime_configuration_witness;
-pub mod approval_channel_binding;
-pub mod approval_channel_binding_witness;
-pub mod decision_worker;
-pub mod choice_decision;
-pub mod score_decision;
-pub mod model_redaction;
-pub mod advisory_summary;
-pub mod organization_lifecycle;
-pub mod workspace_provisioning;
-pub mod fleet_policy_installation;
-pub mod organization_retirement_witness;
 pub mod runtime_health_probe;
+pub mod score_decision;
+pub mod telemetry;
+pub mod workspace_provisioning;
 
 pub const MAX_BYTES: usize = 1_048_576;
 const MAX_DEPTH: usize = 32;
@@ -49,6 +52,13 @@ const MAX_VALUES: usize = 16_384;
 const MAX_STRING: usize = 65_536;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 pub const KINDS: &[&str] = &[
+    "mcp-stdio-server-manifest",
+    "mcp-remote-server-manifest",
+    "mcp-operator-server-identity",
+    "mcp-stdio-handoff",
+    "docker-cleanup-handoff",
+    "workspace-run-handoff",
+    "budget-configuration-change",
     "action-intent",
     "delegation-grant",
     "policy-bundle",
@@ -60,6 +70,8 @@ pub const KINDS: &[&str] = &[
     "execution-admission",
     "evidence-record",
     "execution-receipt",
+    "operation-observation",
+    "generic-receipt-disclosure",
     "log-checkpoint",
 ];
 
@@ -315,27 +327,57 @@ pub fn raw_digest(bytes: &[u8]) -> String {
 /// by evidence ID, with RFC6962 leaf/node framing. This computes a commitment;
 /// callers must independently verify signatures, tenant and content digests.
 pub fn evidence_envelope_root(records: &[Value]) -> Result<String> {
-    if records.len()>1024 { return Err(Error::Limit); }
-    let mut ordered=std::collections::BTreeMap::new();
-    let mut total=0usize;
+    if records.len() > 1024 {
+        return Err(Error::Limit);
+    }
+    let mut ordered = std::collections::BTreeMap::new();
+    let mut total = 0usize;
     for record in records {
-        veraxiv_contracts::validate("evidence-record-envelope",record).map_err(|_| Error::Schema)?;
-        let id=record["payload"]["evidence_id"].as_str().ok_or(Error::Metadata)?;
-        let canonical=canonicalize_value(record)?;
-        total=total.checked_add(canonical.len()).filter(|size| *size<=MAX_BYTES).ok_or(Error::Limit)?;
-        if ordered.insert(id,canonical).is_some() { return Err(Error::Metadata); }
+        veraxiv_contracts::validate("evidence-record-envelope", record)
+            .map_err(|_| Error::Schema)?;
+        let id = record["payload"]["evidence_id"]
+            .as_str()
+            .ok_or(Error::Metadata)?;
+        let canonical = canonicalize_value(record)?;
+        total = total
+            .checked_add(canonical.len())
+            .filter(|size| *size <= MAX_BYTES)
+            .ok_or(Error::Limit)?;
+        if ordered.insert(id, canonical).is_some() {
+            return Err(Error::Metadata);
+        }
     }
-    if ordered.is_empty() { return Ok(raw_digest(b"")); }
-    let hashes:Vec<[u8;32]>=ordered.values().map(|bytes| {
-        let mut hash=Sha256::new(); hash.update([0]); hash.update(bytes); hash.finalize().into()
-    }).collect();
-    fn root(leaves:&[[u8;32]])->[u8;32] {
-        if leaves.len()==1 { return leaves[0]; }
-        let split=1usize << (usize::BITS-1-(leaves.len()-1).leading_zeros());
-        let mut hash=Sha256::new(); hash.update([1]); hash.update(root(&leaves[..split])); hash.update(root(&leaves[split..])); hash.finalize().into()
+    if ordered.is_empty() {
+        return Ok(raw_digest(b""));
     }
-    let digest=root(&hashes);
-    Ok(format!("sha256:{}",digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
+    let hashes: Vec<[u8; 32]> = ordered
+        .values()
+        .map(|bytes| {
+            let mut hash = Sha256::new();
+            hash.update([0]);
+            hash.update(bytes);
+            hash.finalize().into()
+        })
+        .collect();
+    fn root(leaves: &[[u8; 32]]) -> [u8; 32] {
+        if leaves.len() == 1 {
+            return leaves[0];
+        }
+        let split = 1usize << (usize::BITS - 1 - (leaves.len() - 1).leading_zeros());
+        let mut hash = Sha256::new();
+        hash.update([1]);
+        hash.update(root(&leaves[..split]));
+        hash.update(root(&leaves[split..]));
+        hash.finalize().into()
+    }
+    let digest = root(&hashes);
+    Ok(format!(
+        "sha256:{}",
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
 }
 pub fn message(kind: &str, raw: &[u8]) -> Result<Vec<u8>> {
     if !KINDS.contains(&kind) {
@@ -361,6 +403,23 @@ pub fn object_digest(kind: &str, raw: &[u8]) -> Result<String> {
         return Ok(raw_digest(&framed));
     }
     Ok(raw_digest(&message(kind, raw)?))
+}
+
+/// Explicit v2 commitment. Existing v1 framing/signers remain unchanged.
+/// Callers must validate the record and current authority separately.
+pub fn object_digest_v2(kind: &str, raw: &[u8]) -> Result<String> {
+    if !veraxiv_contracts::is_v2_record_kind(kind) {
+        return Err(Error::Domain);
+    }
+    let value = parse(raw)?;
+    if value.get("schema_version").and_then(Value::as_str) != Some("2.0")
+        || value.get("kind").and_then(Value::as_str) != Some(kind)
+    {
+        return Err(Error::Metadata);
+    }
+    let mut message = format!("veraxiv:{kind}:v2\0").into_bytes();
+    message.extend(canonicalize(raw)?);
+    Ok(raw_digest(&message))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1268,3 +1327,38 @@ mod independent_envelope_vectors {
         }
     }
 }
+
+pub mod billing_account;
+pub mod billing_account_binding;
+
+pub mod billing_checkout;
+pub mod billing_checkout_authorization;
+pub mod billing_checkout_binding;
+pub mod billing_checkout_binding_witness;
+pub mod billing_checkout_observation;
+pub mod billing_checkout_observation_witness;
+pub mod billing_checkout_read;
+pub mod billing_checkout_read_authorization;
+pub mod billing_portal;
+pub mod billing_portal_authorization;
+
+pub mod billing_checkout_resolution;
+pub mod billing_checkout_resolution_witness;
+
+pub mod billing_financial_configuration;
+pub mod billing_financial_observation;
+pub mod billing_financial_qualification;
+pub mod billing_financial_qualification_configuration;
+pub mod billing_financial_subscription;
+pub mod billing_stripe_financial;
+pub mod community_grant;
+
+pub mod credential_configuration;
+pub mod credential_configuration_witness;
+
+pub mod operation_pack;
+
+pub mod operation_configuration;
+pub mod operation_configuration_witness;
+
+pub mod v2;

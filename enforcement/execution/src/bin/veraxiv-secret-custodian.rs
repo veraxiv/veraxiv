@@ -21,6 +21,9 @@ use veraxiv_evidence::{
     application_secret_transport as transport, open_tenant_key_provider,
     worker_config::{PublicTrustInput, public_trust, read_private_file},
 };
+#[path = "secret_custodian/continuity.rs"]
+mod continuity;
+
 const DENIED: &str = "APPLICATION_SECRET_READ_DENIED";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,74 +94,77 @@ impl Custodian {
         let mut database: postgres::Config = c.runtime_dsn.parse().map_err(|_| DENIED)?;
         database.connect_timeout(Duration::from_secs(3));
         let mut db = database.connect(postgres::NoTls).map_err(|_| DENIED)?;
-        let mut tx = db.transaction().map_err(|_| DENIED)?;
-        let row = lock(&mut tx, c, id)?;
-        let deadline = verify(&row, id, c, &self.authorization, &self.decision)?;
+        let profile = continuity::load(&c.tenant_id)?;
         let roots = c.source_configuration.as_ref().ok_or(DENIED)?;
-        let forbidden: Vec<&[u8]> = self
-            .authorization
-            .iter()
-            .chain(&self.decision)
-            .map(|key| key.public_key.as_slice())
-            .collect();
-        let configuration = veraxiv_execution::application_secret_configuration::admit(
-            &mut tx,
-            &c.tenant_id,
-            &c.profile,
-            roots,
-            &forbidden,
+        let forbidden: Vec<&[u8]> = self.authorization.iter().chain(&self.decision)
+            .map(|key| key.public_key.as_slice()).collect();
+        let (row, deadline, configuration, reference) = continuity::store(
+            &mut db, profile.as_ref(), &c.tenant_id, id, continuity::CLAIM, |tx| {
+                let row = lock(tx, c, id)?;
+                let deadline = verify(&row, id, c, &self.authorization, &self.decision)?;
+                let configuration = veraxiv_execution::application_secret_configuration::admit(
+                    tx,
+                    &c.tenant_id,
+                    &c.profile,
+                    roots,
+                    &forbidden,
+                )?;
+                let reference = SecretVersionRef {
+                    secret_id: c.profile.version_ref.secret_id.clone(),
+                    version_id: c.profile.version_ref.version_id.clone(),
+                    object_digest: c.profile.version_ref.object_digest.clone(),
+                };
+                let purpose = text(&row["intent"]["parameters"], "purpose")?;
+                let recipient = text(&row, "principal_id")?;
+                // Commit the fence BEFORE source I/O. There is deliberately no ON CONFLICT
+                // retry: a crash/failure leaves the consumed read spent, never downloadable.
+                tx.execute("INSERT INTO vrx_execution.application_secret_claims(tenant_id,authorization_id,secret_id,version_id,object_digest,purpose,recipient_principal_id,configuration_profile_id,configuration_revision,configuration_profile_digest,configuration_target_reference,configuration_witness_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",&[&c.tenant_id,&id,&reference.secret_id,&reference.version_id,&reference.object_digest,&purpose,&recipient,&configuration.profile_id,&configuration.revision,&configuration.profile_digest,&configuration.target_reference,&configuration.witness_digest]).map_err(|_|DENIED)?;
+                Ok((row, deadline, configuration, reference))
+            },
         )?;
-        let reference = SecretVersionRef {
-            secret_id: c.profile.version_ref.secret_id.clone(),
-            version_id: c.profile.version_ref.version_id.clone(),
-            object_digest: c.profile.version_ref.object_digest.clone(),
-        };
-        let purpose = text(&row["intent"]["parameters"], "purpose")?;
-        let recipient = text(&row, "principal_id")?;
-        // Commit the fence BEFORE source I/O. There is deliberately no ON CONFLICT
-        // retry: a crash/failure leaves the consumed read spent, never downloadable.
-        tx.execute("INSERT INTO vrx_execution.application_secret_claims(tenant_id,authorization_id,secret_id,version_id,object_digest,purpose,recipient_principal_id,configuration_profile_id,configuration_revision,configuration_profile_digest,configuration_target_reference,configuration_witness_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",&[&c.tenant_id,&id,&reference.secret_id,&reference.version_id,&reference.object_digest,&purpose,&recipient,&configuration.profile_id,&configuration.revision,&configuration.profile_digest,&configuration.target_reference,&configuration.witness_digest]).map_err(|_|DENIED)?;
-        tx.commit().map_err(|_| DENIED)?;
         if Instant::now() >= deadline {
             return Err(DENIED);
         }
-        let mut tx = db.transaction().map_err(|_| DENIED)?;
-        let current = lock(&mut tx, c, id)?;
-        verify(&current, id, c, &self.authorization, &self.decision)?;
-        let current_configuration = veraxiv_execution::application_secret_configuration::admit(
-            &mut tx,
-            &c.tenant_id,
-            &c.profile,
-            roots,
-            &forbidden,
+        let packet = continuity::store(
+            &mut db, profile.as_ref(), &c.tenant_id, id, continuity::ACCESS, |tx| {
+                let current = lock(tx, c, id)?;
+                verify(&current, id, c, &self.authorization, &self.decision)?;
+                let current_configuration = veraxiv_execution::application_secret_configuration::admit(
+                    tx,
+                    &c.tenant_id,
+                    &c.profile,
+                    roots,
+                    &forbidden,
+                )?;
+                if current_configuration != configuration {
+                    return Err(DENIED);
+                }
+                if current != row || Instant::now() >= deadline {
+                    return Err(DENIED);
+                }
+                let packet = self
+                    .source
+                    .read_packet_exact(&reference)
+                    .map_err(|_| DENIED)?;
+                let current = lock(tx, c, id)?;
+                verify(&current, id, c, &self.authorization, &self.decision)?;
+                let current_configuration = veraxiv_execution::application_secret_configuration::admit(
+                    tx,
+                    &c.tenant_id,
+                    &c.profile,
+                    roots,
+                    &forbidden,
+                )?;
+                if current_configuration != configuration {
+                    return Err(DENIED);
+                }
+                if current != row || Instant::now() >= deadline {
+                    return Err(DENIED);
+                }
+                tx.execute("INSERT INTO vrx_execution.application_secret_accesses(tenant_id,authorization_id) VALUES($1,$2)",&[&c.tenant_id,&id]).map_err(|_|DENIED)?;
+                Ok(packet)
+            },
         )?;
-        if current_configuration != configuration {
-            return Err(DENIED);
-        }
-        if current != row || Instant::now() >= deadline {
-            return Err(DENIED);
-        }
-        let packet = self
-            .source
-            .read_packet_exact(&reference)
-            .map_err(|_| DENIED)?;
-        let current = lock(&mut tx, c, id)?;
-        verify(&current, id, c, &self.authorization, &self.decision)?;
-        let current_configuration = veraxiv_execution::application_secret_configuration::admit(
-            &mut tx,
-            &c.tenant_id,
-            &c.profile,
-            roots,
-            &forbidden,
-        )?;
-        if current_configuration != configuration {
-            return Err(DENIED);
-        }
-        if current != row || Instant::now() >= deadline {
-            return Err(DENIED);
-        }
-        tx.execute("INSERT INTO vrx_execution.application_secret_accesses(tenant_id,authorization_id) VALUES($1,$2)",&[&c.tenant_id,&id]).map_err(|_|DENIED)?;
-        tx.commit().map_err(|_| DENIED)?;
         if Instant::now() >= deadline {
             return Err(DENIED);
         }

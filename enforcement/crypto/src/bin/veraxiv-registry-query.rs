@@ -59,6 +59,18 @@ fn query() -> Result<Vec<u8>, u8> {
     );
     let configuration_operation = request["operation"] == "configure-runtime";
     let channel_reviewer_operation = request["operation"] == "change-channel-reviewer";
+    let billing_operation = request["operation"] == "configure-billing-account";
+    let checkout_resolution_operation = request["operation"] == "resolve-billing-checkout";
+    let checkout_binding_operation = request["operation"] == "bind-billing-checkout";
+    let checkout_read_operation = request["operation"] == "inspect-billing-checkout";
+    let checkout_operation = matches!(
+        request["operation"].as_str(),
+        Some("authorize-billing-checkout" | "dispatch-billing-checkout")
+    );
+    let portal_operation = matches!(
+        request["operation"].as_str(),
+        Some("authorize-billing-portal" | "dispatch-billing-portal")
+    );
     let invitation_operation = matches!(
         request["operation"].as_str(),
         Some(
@@ -80,6 +92,48 @@ fn query() -> Result<Vec<u8>, u8> {
         }
         let raw = veraxiv_crypto::canonicalize_value(&request["body"]).map_err(|_| 2u8)?;
         veraxiv_crypto::approval_channel_binding::parse_request(&raw).map_err(|_| 2u8)?;
+    } else if checkout_resolution_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_checkout_resolution::request(&request["body"]).map_err(|_| 2u8)?;
+    } else if checkout_binding_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_checkout_binding::request(&request["body"]).map_err(|_| 2u8)?;
+    } else if checkout_read_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_checkout_read::request(&request["body"]).map_err(|_| 2u8)?;
+    } else if checkout_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_checkout::request(&request["body"]).map_err(|_| 2u8)?;
+    } else if portal_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_portal::request(&request["body"]).map_err(|_| 2u8)?;
+    } else if billing_operation {
+        if request.as_object().is_none_or(|fields| fields.len() != 3)
+            || request["schema_version"] != "1.0"
+        {
+            return Err(2);
+        }
+        veraxiv_crypto::billing_account::request(&request["body"]).map_err(|_| 2u8)?;
     } else if retirement_operation {
         if request.as_object().is_none_or(|fields| fields.len() != 3)
             || request["schema_version"] != "1.0"
@@ -151,6 +205,14 @@ fn query() -> Result<Vec<u8>, u8> {
                 | "propose-console-ownership"
                 | "accept-console-ownership"
                 | "retire-organization"
+                | "configure-billing-account"
+                | "authorize-billing-portal"
+                | "dispatch-billing-portal"
+                | "authorize-billing-checkout"
+                | "dispatch-billing-checkout"
+                | "inspect-billing-checkout"
+                | "bind-billing-checkout"
+                | "resolve-billing-checkout"
         )
     ) {
         return Err(2);
@@ -208,6 +270,103 @@ fn query() -> Result<Vec<u8>, u8> {
         }
         // This checked transport does not independently authenticate a signature.
         // Consumers must use separately pinned public trust before accepting it.
+        return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
+    }
+    if checkout_resolution_operation {
+        let data = &response["data"];
+        if data.as_object().is_none_or(|fields| fields.len() != 6)
+            || data["tenant_id"] != request["body"]["tenant_id"]
+            || !data["account_id"].is_string()
+            || !data["event_id"].is_string()
+            || data["status"] != "CHECKOUT_RESOLVED_NO_PURCHASE"
+            || data["commercial_authority"] != "NONE"
+            || !data["witness"].is_object()
+        {
+            return Err(3);
+        }
+        return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
+    }
+    if checkout_read_operation {
+        let data = &response["data"];
+        if data.as_object().is_none_or(|fields| fields.len() != 6)
+            || data["tenant_id"] != request["body"]["tenant_id"]
+            || !data["account_id"].is_string()
+            || !data["event_id"].is_string()
+            || data["status"] != "CHECKOUT_READ_TICKET_ISSUED"
+            || data["commercial_authority"] != "NONE"
+            || !data["witness"].is_object()
+        {
+            return Err(3);
+        }
+        return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
+    }
+    if checkout_operation {
+        let data = &response["data"];
+        let body = &request["body"];
+        if data.as_object().is_none_or(|fields| {
+            fields.len()
+                != if request["operation"] == "dispatch-billing-checkout" {
+                    8
+                } else {
+                    6
+                }
+        }) || data["tenant_id"] != body["tenant_id"]
+            || !data["account_id"].is_string()
+            || !data["event_id"].is_string()
+            || (if request["operation"] == "dispatch-billing-checkout" {
+                (data["status"] != "DISPATCH_ADMITTED" && data["status"] != "ALREADY_DISPATCHED")
+                    || !data["consumption_id"].is_string()
+                    || !data["consumed_at"].is_string()
+            } else {
+                data["status"] != "CHECKOUT_RESERVED"
+            })
+            || data["commercial_authority"] != "NONE"
+            || !data["witness"].is_object()
+        {
+            return Err(3);
+        }
+        return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
+    }
+    if portal_operation {
+        let data = &response["data"];
+        let body = &request["body"];
+        if data.as_object().is_none_or(|fields| {
+            fields.len()
+                != if request["operation"] == "dispatch-billing-portal" {
+                    8
+                } else {
+                    6
+                }
+        }) || data["tenant_id"] != body["tenant_id"]
+            || data["account_id"] != body["account_id"]
+            || !data["event_id"].is_string()
+            || (if request["operation"] == "dispatch-billing-portal" {
+                data["status"] != "DISPATCH_ADMITTED" && data["status"] != "ALREADY_DISPATCHED"
+                    || !data["consumption_id"].is_string()
+                    || !data["consumed_at"].is_string()
+            } else {
+                data["status"] != "PORTAL_AUTHORIZED"
+            })
+            || data["commercial_authority"] != "NONE"
+            || !data["witness"].is_object()
+        {
+            return Err(3);
+        }
+        return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
+    }
+    if billing_operation || checkout_binding_operation {
+        let data = &response["data"];
+        let body = &request["body"];
+        if data.as_object().is_none_or(|fields| fields.len() != 6)
+            || data["tenant_id"] != body["tenant_id"]
+            || !data["account_id"].is_string()
+            || !data["event_id"].is_string()
+            || data["status"] != "BOUND_PENDING_RECONCILIATION"
+            || data["commercial_authority"] != "NONE"
+            || !data["witness"].is_object()
+        {
+            return Err(3);
+        }
         return veraxiv_crypto::canonicalize_value(&response).map_err(|_| 3u8);
     }
     if retirement_operation {

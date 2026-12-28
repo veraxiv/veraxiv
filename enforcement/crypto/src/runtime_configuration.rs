@@ -32,7 +32,9 @@ pub enum Implementation {
 impl Implementation {
     fn category(self) -> Category {
         match self {
-            Self::SlackApprovalDelivery | Self::TeamsApprovalDelivery | Self::GithubApprovalDelivery => Category::ApprovalChannel,
+            Self::SlackApprovalDelivery
+            | Self::TeamsApprovalDelivery
+            | Self::GithubApprovalDelivery => Category::ApprovalChannel,
             Self::Github
             | Self::CloudRun
             | Self::AzureBlob
@@ -62,16 +64,96 @@ pub enum Failure {
 #[cfg(test)]
 mod approval_channel_tests {
     use super::*;
-    use serde_json::{Value,json};
-    fn profile()->Value{json!({"schema_version":"1.0","tenant_id":"tenant-a","profile_id":"slack-review","category":"APPROVAL_CHANNEL","implementation":"SLACK_APPROVAL_DELIVERY","runtime_identity":"slack-worker","managed_target_reference":format!("slack-review-{}","a".repeat(64)),"provider_id":null,"provider_model":null,"provider_version":null,"allowed_credential_references":["slack-bot-v1"],"allow_no_credential":false})}
-    fn draft(p:&RuntimeProfile)->Value{json!({"schema_version":"1.0","tenant_id":"tenant-a","profile_id":"slack-review","expected_revision":0,"expected_profile_digest":p.digest().unwrap(),"idempotency_key":"channel-enable","enabled":true,"credential_reference":"slack-bot-v1","model":null,"target":{"managed_target_reference":p.managed_target_reference}})}
-    fn parse(value:&Value)->Result<RuntimeProfile>{parse_profile(&serde_json::to_vec(value).unwrap())}
-    #[test]fn approval_channel_is_a_distinct_profile_and_accepts_exact_enabled_settings(){let p=parse(&profile()).unwrap();assert!(p.category==Category::ApprovalChannel);assert!(p.implementation==Implementation::SlackApprovalDelivery);assert!(parse_request(&serde_json::to_vec(&draft(&p)).unwrap(),&p).is_ok());}
-    #[test]fn approval_channel_cannot_be_a_target_or_decision_model(){for category in ["TARGET_ADAPTER","DECISION_MODEL","ADVISORY_SUMMARY"]{let mut p=profile();p["category"]=json!(category);assert!(parse(&p).is_err());}}
-    #[test]fn approval_channel_requires_exact_hashed_destination_reference(){for target in ["https://slack.com/api/chat.postMessage".to_owned(),format!("azure-blob-{}","a".repeat(64)),format!("slack-review-{}","A".repeat(64)),format!("slack-review-{}","g".repeat(64)),"slack-review-short".to_owned()]{let mut p=profile();p["managed_target_reference"]=json!(target);assert!(parse(&p).is_err());}}
-    #[test]fn approval_channel_requires_finite_explicit_credential_selection(){for (key,value) in [("allow_no_credential",json!(true)),("allowed_credential_references",json!([])),("allowed_credential_references",json!(["slack-bot-v1","slack-bot-v1"]))]{let mut p=profile();p[key]=value;assert!(parse(&p).is_err());}let p=parse(&profile()).unwrap();for credential in [json!(null),json!("other-credential")]{let mut d=draft(&p);d["credential_reference"]=credential;assert!(parse_request(&serde_json::to_vec(&d).unwrap(),&p).is_err());}}
-    #[test]fn approval_channel_cannot_carry_model_settings_or_inline_secret_fields(){let p=parse(&profile()).unwrap();let mut d=draft(&p);d["model"]=json!({"mode":"APPROVAL_CHANNEL","contract_id":null,"contract_version":null,"provider_id":"provider","provider_version":"v1","maximum_context_bytes":1024,"timeout_ms":100,"privacy_mode":"FULL_CLOUD","failure_behavior":"ERROR_FAIL_CLOSED"});d["target"]=json!(null);assert!(parse_request_shape(&serde_json::to_vec(&d).unwrap()).is_err());for field in ["bot_token","action_secret","conversation_id"]{let mut d=draft(&p);d[field]=json!("injected");assert!(parse_request(&serde_json::to_vec(&d).unwrap(),&p).is_err());}}
-    #[test]fn approval_channel_configuration_refuses_target_tenant_and_profile_substitution(){let p=parse(&profile()).unwrap();for (key,value) in [("tenant_id",json!("other")),("profile_id",json!("other")),("expected_revision",json!(9_007_199_254_740_990u64)),("target",json!({"managed_target_reference":format!("slack-review-{}","b".repeat(64))}))]{let mut d=draft(&p);d[key]=value;assert!(parse_request(&serde_json::to_vec(&d).unwrap(),&p).is_err());}}
+    use serde_json::{Value, json};
+    fn profile() -> Value {
+        json!({"schema_version":"1.0","tenant_id":"tenant-a","profile_id":"slack-review","category":"APPROVAL_CHANNEL","implementation":"SLACK_APPROVAL_DELIVERY","runtime_identity":"slack-worker","managed_target_reference":format!("slack-review-{}","a".repeat(64)),"provider_id":null,"provider_model":null,"provider_version":null,"allowed_credential_references":["slack-bot-v1"],"allow_no_credential":false})
+    }
+    fn draft(p: &RuntimeProfile) -> Value {
+        json!({"schema_version":"1.0","tenant_id":"tenant-a","profile_id":"slack-review","expected_revision":0,"expected_profile_digest":p.digest().unwrap(),"idempotency_key":"channel-enable","enabled":true,"credential_reference":"slack-bot-v1","model":null,"target":{"managed_target_reference":p.managed_target_reference}})
+    }
+    fn parse(value: &Value) -> Result<RuntimeProfile> {
+        parse_profile(&serde_json::to_vec(value).unwrap())
+    }
+    #[test]
+    fn approval_channel_is_a_distinct_profile_and_accepts_exact_enabled_settings() {
+        let p = parse(&profile()).unwrap();
+        assert!(p.category == Category::ApprovalChannel);
+        assert!(p.implementation == Implementation::SlackApprovalDelivery);
+        assert!(parse_request(&serde_json::to_vec(&draft(&p)).unwrap(), &p).is_ok());
+    }
+    #[test]
+    fn approval_channel_cannot_be_a_target_or_decision_model() {
+        for category in ["TARGET_ADAPTER", "DECISION_MODEL", "ADVISORY_SUMMARY"] {
+            let mut p = profile();
+            p["category"] = json!(category);
+            assert!(parse(&p).is_err());
+        }
+    }
+    #[test]
+    fn approval_channel_requires_exact_hashed_destination_reference() {
+        for target in [
+            "https://slack.com/api/chat.postMessage".to_owned(),
+            format!("azure-blob-{}", "a".repeat(64)),
+            format!("slack-review-{}", "A".repeat(64)),
+            format!("slack-review-{}", "g".repeat(64)),
+            "slack-review-short".to_owned(),
+        ] {
+            let mut p = profile();
+            p["managed_target_reference"] = json!(target);
+            assert!(parse(&p).is_err());
+        }
+    }
+    #[test]
+    fn approval_channel_requires_finite_explicit_credential_selection() {
+        for (key, value) in [
+            ("allow_no_credential", json!(true)),
+            ("allowed_credential_references", json!([])),
+            (
+                "allowed_credential_references",
+                json!(["slack-bot-v1", "slack-bot-v1"]),
+            ),
+        ] {
+            let mut p = profile();
+            p[key] = value;
+            assert!(parse(&p).is_err());
+        }
+        let p = parse(&profile()).unwrap();
+        for credential in [json!(null), json!("other-credential")] {
+            let mut d = draft(&p);
+            d["credential_reference"] = credential;
+            assert!(parse_request(&serde_json::to_vec(&d).unwrap(), &p).is_err());
+        }
+    }
+    #[test]
+    fn approval_channel_cannot_carry_model_settings_or_inline_secret_fields() {
+        let p = parse(&profile()).unwrap();
+        let mut d = draft(&p);
+        d["model"] = json!({"mode":"APPROVAL_CHANNEL","contract_id":null,"contract_version":null,"provider_id":"provider","provider_version":"v1","maximum_context_bytes":1024,"timeout_ms":100,"privacy_mode":"FULL_CLOUD","failure_behavior":"ERROR_FAIL_CLOSED"});
+        d["target"] = json!(null);
+        assert!(parse_request_shape(&serde_json::to_vec(&d).unwrap()).is_err());
+        for field in ["bot_token", "action_secret", "conversation_id"] {
+            let mut d = draft(&p);
+            d[field] = json!("injected");
+            assert!(parse_request(&serde_json::to_vec(&d).unwrap(), &p).is_err());
+        }
+    }
+    #[test]
+    fn approval_channel_configuration_refuses_target_tenant_and_profile_substitution() {
+        let p = parse(&profile()).unwrap();
+        for (key, value) in [
+            ("tenant_id", json!("other")),
+            ("profile_id", json!("other")),
+            ("expected_revision", json!(9_007_199_254_740_990u64)),
+            (
+                "target",
+                json!({"managed_target_reference":format!("slack-review-{}","b".repeat(64))}),
+            ),
+        ] {
+            let mut d = draft(&p);
+            d[key] = value;
+            assert!(parse_request(&serde_json::to_vec(&d).unwrap(), &p).is_err());
+        }
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -138,10 +220,22 @@ impl RuntimeProfile {
             _ => None,
         };
         if let Some(prefix) = approval_prefix {
-          if self.allow_no_credential || self.allowed_credential_references.is_empty()
-                || self.managed_target_reference.as_deref().is_none_or(|reference|reference.strip_prefix(prefix).is_none_or(|digest|digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))) {
-            return Err(Error::Schema);
-          }
+            if self.allow_no_credential
+                || self.allowed_credential_references.is_empty()
+                || self
+                    .managed_target_reference
+                    .as_deref()
+                    .is_none_or(|reference| {
+                        reference.strip_prefix(prefix).is_none_or(|digest| {
+                            digest.len() != 64
+                                || !digest
+                                    .bytes()
+                                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        })
+                    })
+            {
+                return Err(Error::Schema);
+            }
         }
         if self.implementation == Implementation::ApplicationSecretNative
             && (!self.allow_no_credential
@@ -245,7 +339,8 @@ impl ConfigurationRequest {
         }
         match profile.category {
             Category::TargetAdapter | Category::ApprovalChannel => {
-                if (profile.category==Category::ApprovalChannel && self.expected_revision>=9_007_199_254_740_990)
+                if (profile.category == Category::ApprovalChannel
+                    && self.expected_revision >= 9_007_199_254_740_990)
                     || self.model.is_some()
                     || self
                         .target
@@ -386,8 +481,10 @@ pub fn parse_request_shape(raw: &[u8]) -> Result<ConfigurationRequest> {
         }
     }
     if let Some(model) = &request.model {
-        if matches!(model.mode,Category::TargetAdapter|Category::ApprovalChannel)
-            || !identifier(&model.provider_id)
+        if matches!(
+            model.mode,
+            Category::TargetAdapter | Category::ApprovalChannel
+        ) || !identifier(&model.provider_id)
             || !identifier(&model.provider_version)
             || !(1..=65_536).contains(&model.maximum_context_bytes)
             || !(1..=30_000).contains(&model.timeout_ms)

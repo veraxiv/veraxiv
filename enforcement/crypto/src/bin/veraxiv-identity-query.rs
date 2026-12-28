@@ -37,7 +37,11 @@ fn query() -> Result<Vec<u8>, u8> {
     if input.0.is_empty() || input.0.len() > 98_304 {
         return Err(2);
     }
-    let newline = input.0.iter().position(|value| *value == b'\n').ok_or(2_u8)?;
+    let newline = input
+        .0
+        .iter()
+        .position(|value| *value == b'\n')
+        .ok_or(2_u8)?;
     let header = &input.0[..newline];
     let prefix = b"Authorization: Bearer ";
     if !header.starts_with(prefix)
@@ -67,9 +71,14 @@ fn query() -> Result<Vec<u8>, u8> {
         .map_err(|_| 3_u8)?;
     stream.write_all(&input.0).map_err(|_| 3_u8)?;
     input.0.fill(0);
-    stream.shutdown(std::net::Shutdown::Write).map_err(|_| 3_u8)?;
+    stream
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(|_| 3_u8)?;
     let mut raw = Vec::new();
-    stream.take(98_305).read_to_end(&mut raw).map_err(|_| 3_u8)?;
+    stream
+        .take(98_305)
+        .read_to_end(&mut raw)
+        .map_err(|_| 3_u8)?;
     if raw.len() > 98_304 {
         return Err(3);
     }

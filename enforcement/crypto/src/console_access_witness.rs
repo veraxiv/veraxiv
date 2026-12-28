@@ -38,21 +38,38 @@ pub(crate) fn parse_trust_for_kind(
     tenant: &str,
     kind: &str,
 ) -> Result<(Vec<TrustedKey>, bool)> {
-    let (keys,p256)=parse_trust_keys(raw,tenant)?;
-    validate_keys_for_kind(&keys,tenant,kind)?;
-    Ok((keys,p256))
+    let (keys, p256) = parse_trust_keys(raw, tenant)?;
+    validate_keys_for_kind(&keys, tenant, kind)?;
+    Ok((keys, p256))
 }
-pub(crate) fn parse_trust_for_kinds(raw:&[u8],tenant:&str,kinds:&[&str])->Result<(Vec<TrustedKey>,bool)>{
-    if kinds.is_empty()||kinds.len()>5||kinds.iter().collect::<HashSet<_>>().len()!=kinds.len(){return Err(Error::Trust);}
-    let (keys,p256)=parse_trust_keys(raw,tenant)?;
-    if keys.iter().any(|key|!kinds.contains(&key.kind.as_str())){return Err(Error::Trust);}
-    for kind in kinds {
-        let group:Vec<TrustedKey>=keys.iter().filter(|key|key.kind==*kind).cloned().collect();
-        if !group.is_empty(){validate_keys_for_kind(&group,tenant,kind)?;}
+pub(crate) fn parse_trust_for_kinds(
+    raw: &[u8],
+    tenant: &str,
+    kinds: &[&str],
+) -> Result<(Vec<TrustedKey>, bool)> {
+    if kinds.is_empty()
+        || kinds.len() > 5
+        || kinds.iter().collect::<HashSet<_>>().len() != kinds.len()
+    {
+        return Err(Error::Trust);
     }
-    Ok((keys,p256))
+    let (keys, p256) = parse_trust_keys(raw, tenant)?;
+    if keys.iter().any(|key| !kinds.contains(&key.kind.as_str())) {
+        return Err(Error::Trust);
+    }
+    for kind in kinds {
+        let group: Vec<TrustedKey> = keys
+            .iter()
+            .filter(|key| key.kind == *kind)
+            .cloned()
+            .collect();
+        if !group.is_empty() {
+            validate_keys_for_kind(&group, tenant, kind)?;
+        }
+    }
+    Ok((keys, p256))
 }
-fn parse_trust_keys(raw:&[u8],tenant:&str)->Result<(Vec<TrustedKey>,bool)>{
+fn parse_trust_keys(raw: &[u8], tenant: &str) -> Result<(Vec<TrustedKey>, bool)> {
     if raw.len() > 262_144 {
         return Err(Error::Limit);
     }
@@ -312,13 +329,27 @@ impl WitnessSigner {
         if !matches {
             return Err(Error::Key);
         }
-        Ok(Self { secret:Some(secret), backend:None, key })
+        Ok(Self {
+            secret: Some(secret),
+            backend: None,
+            key,
+        })
     }
-    pub fn from_backend(backend:Box<dyn crate::signing::P256SigningBackend>,key:TrustedKey,p256_enabled:bool)->Result<Self>{
-        validate_keys(std::slice::from_ref(&key),&key.tenant_id)?;
-        crate::signing::validate_witness_key(&key,p256_enabled)?;
-        if key.algorithm!=Algorithm::P256{return Err(Error::Algorithm);}
-        Ok(Self{secret:None,backend:Some(backend),key})
+    pub fn from_backend(
+        backend: Box<dyn crate::signing::P256SigningBackend>,
+        key: TrustedKey,
+        p256_enabled: bool,
+    ) -> Result<Self> {
+        validate_keys(std::slice::from_ref(&key), &key.tenant_id)?;
+        crate::signing::validate_witness_key(&key, p256_enabled)?;
+        if key.algorithm != Algorithm::P256 {
+            return Err(Error::Algorithm);
+        }
+        Ok(Self {
+            secret: None,
+            backend: Some(backend),
+            key,
+        })
     }
     pub fn trusted_key(&self) -> &TrustedKey {
         &self.key
@@ -337,18 +368,20 @@ impl WitnessSigner {
         self.key.issuance(now)?;
         let bytes = message(payload)?;
         use ed25519_dalek::Signer;
-        let signature = match (&self.secret,&self.backend) {
-            (Some(LocalSecret::Ed25519(secret)),None) => secret.sign(&bytes).to_bytes().to_vec(),
-            (Some(LocalSecret::P256(secret)),None) => {
+        let signature = match (&self.secret, &self.backend) {
+            (Some(LocalSecret::Ed25519(secret)), None) => secret.sign(&bytes).to_bytes().to_vec(),
+            (Some(LocalSecret::P256(secret)), None) => {
                 let signature: p256::ecdsa::Signature = secret.sign(&bytes);
                 signature
                     .normalize_s()
                     .unwrap_or(signature)
                     .to_bytes()
                     .to_vec()
-            },
-            (None,Some(backend))=>crate::signing::sign_p256_message(backend.as_ref(),&self.key,&bytes,now,true)?,
-            _=>return Err(Error::Key),
+            }
+            (None, Some(backend)) => {
+                crate::signing::sign_p256_message(backend.as_ref(), &self.key, &bytes, now, true)?
+            }
+            _ => return Err(Error::Key),
         };
         crate::canonicalize_value(&serde_json::json!({"payload":payload,
             "signature":URL_SAFE_NO_PAD.encode(signature)}))
@@ -358,7 +391,31 @@ fn validate_keys(keys: &[TrustedKey], tenant: &str) -> Result<()> {
     validate_keys_for_kind(keys, tenant, KIND)
 }
 pub(crate) fn validate_keys_for_kind(keys: &[TrustedKey], tenant: &str, kind: &str) -> Result<()> {
-    if ![KIND, crate::runtime_configuration_witness::KIND, crate::approval_channel_binding_witness::KIND, crate::console_root_witness::KIND, crate::membership_invitation_witness::KIND, crate::console_ownership_witness::KIND,crate::fleet_policy_installation::KIND,crate::organization_retirement_witness::KIND].contains(&kind) {
+    if ![
+        KIND,
+        crate::connection_configuration_witness::KIND,
+        crate::credential_configuration_witness::KIND,
+        "operation-pack",
+        crate::operation_configuration_witness::KIND,
+        crate::runtime_configuration_witness::KIND,
+        crate::approval_channel_binding_witness::KIND,
+        crate::console_root_witness::KIND,
+        crate::membership_invitation_witness::KIND,
+        crate::console_ownership_witness::KIND,
+        crate::fleet_policy_installation::KIND,
+        crate::organization_retirement_witness::KIND,
+        crate::billing_account_binding::KIND,
+        crate::billing_portal_authorization::KIND,
+        crate::billing_checkout_authorization::KIND,
+        crate::billing_checkout_read_authorization::KIND,
+        crate::billing_checkout_observation_witness::KIND,
+        crate::billing_checkout_binding_witness::KIND,
+        crate::billing_checkout_resolution_witness::KIND,
+        crate::billing_financial_observation::KIND,
+        crate::billing_financial_qualification::KIND,
+    ]
+    .contains(&kind)
+    {
         return Err(Error::Domain);
     }
     if !identifier(tenant) || keys.is_empty() || keys.len() > 128 {

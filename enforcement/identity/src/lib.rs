@@ -7,8 +7,11 @@ use serde_json::Value;
 use std::{collections::HashSet, fmt};
 
 pub mod store;
+mod continuity_transaction;
+pub use veraxiv_continuity_client as continuity;
 pub mod verification;
 pub mod human_admin;
+pub mod connection_administration;
 mod channel_reviewer_administration;
 #[cfg(test)]
 mod channel_binding_auth_tests;
@@ -32,6 +35,9 @@ pub enum Error {
     Signature,
     Trust,
     Storage,
+    /// COMMIT was sent but its outcome was not acknowledged.
+    CommitOutcomeUnknown,
+    UnsupportedVersion,
     Unauthorized,
     Forbidden,
     NotFound,
@@ -191,6 +197,14 @@ fn identifier(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
 }
+// Configured human issuers may generate URL-safe session IDs with a leading
+// hyphen/underscore. This is not the application/workload identifier grammar.
+fn human_session_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && (s.as_bytes()[0].is_ascii_alphanumeric() || b"-_".contains(&s.as_bytes()[0]))
+        && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
+}
 
 /// Parses the original compact signing bytes and checks the configured claim
 /// profile. Success is NOT authentication; even a forged signature can parse.
@@ -200,6 +214,25 @@ pub fn parse_assertion(
     profile: &Profile,
     now: u64,
     clock_uncertainty: u64,
+) -> Result<ParsedAssertion> {
+    parse_assertion_with_session_policy(token, profile, now, clock_uncertainty, false)
+}
+
+pub(crate) fn parse_human_session_assertion(
+    token: &str,
+    profile: &Profile,
+    now: u64,
+    clock_uncertainty: u64,
+) -> Result<ParsedAssertion> {
+    parse_assertion_with_session_policy(token, profile, now, clock_uncertainty, true)
+}
+
+fn parse_assertion_with_session_policy(
+    token: &str,
+    profile: &Profile,
+    now: u64,
+    clock_uncertainty: u64,
+    human_session: bool,
 ) -> Result<ParsedAssertion> {
     if clock_uncertainty > profile.clock_tolerance || now > 9_007_199_254_740_991 {
         return Err(Error::Clock);
@@ -236,7 +269,13 @@ pub fn parse_assertion(
         return Err(Error::Claims);
     }
     text(&claims, "sub", 2048)?;
-    if !identifier(text(&claims, &profile.run_claim, 128)?) {
+    let run = text(&claims, &profile.run_claim, 128)?;
+    let valid_run = if human_session {
+        human_session_identifier(run)
+    } else {
+        identifier(run)
+    };
+    if !valid_run {
         return Err(Error::Claims);
     }
     if !identifier(text(&claims, "jti", 128)?) {
@@ -468,6 +507,18 @@ mod tests {
     }
 }
 
+pub mod billing_account;
+
+pub mod billing_portal;
+
+pub mod billing_checkout;
+mod billing_checkout_read;
+mod billing_checkout_binding;
+
+pub mod billing_checkout_resolution;
 
 #[cfg(test)]
 mod jose_key_id_tests;
+
+#[cfg(test)]
+mod community_grant_auth_tests;

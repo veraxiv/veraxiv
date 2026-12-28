@@ -1,7 +1,9 @@
-import { pathToFileURL } from 'node:url';
+import { isEntrypoint } from './entrypoint.js';
 import { Pool } from 'pg';
 import { loadLocalTeamsDeliveryConfiguration } from './local-teams-delivery-configuration.js';
 import {PostgresTeamsDeliveryStore} from './teams-delivery-store.js';
+import { PostgresChannelDeliveryCapture } from './slack-delivery-capture.js';
+import { LocalSlackCaptureWitness } from './local-slack-capture-witness.js';
 import { NativeTeamsReviewScheduler } from './teams-delivery-scheduler.js';
 import {NativeTeamsDeliveryPreparation} from './teams-delivery-preparation.js';
 import {TeamsDeliveryWorker} from './teams-delivery-worker.js';
@@ -20,7 +22,12 @@ function configuration() {
 async function runtime<T>(work: (store: PostgresTeamsDeliveryStore, task: () => SingleApprovalDeliveryTask, config: ReturnType<typeof configuration>) => Promise<T>): Promise<T> {
     const config = configuration(), pool = new Pool(config.database);
     try {
-        const store = new PostgresTeamsDeliveryStore(pool), scheduler = new NativeTeamsReviewScheduler(store, config.profile, config.assertionSource, config.identitySource, config.gatewaySocket);
+        const selection = process.env.VERAXIV_LOCAL_TEAMS_CAPTURE;
+        if (selection !== undefined && selection !== 'continuity-v1') throw unavailable();
+        const capture = selection === 'continuity-v1'
+            ? new PostgresChannelDeliveryCapture('teams', new LocalSlackCaptureWitness())
+            : undefined;
+        const store = new PostgresTeamsDeliveryStore(pool, capture), scheduler = new NativeTeamsReviewScheduler(store, config.profile, config.assertionSource, config.identitySource, config.gatewaySocket);
         const preparation = new NativeTeamsDeliveryPreparation(store, [config.profile], config.assertionSource, config.identitySource, config.gatewaySocket, fetch, () => Date.now());
         const worker = new TeamsDeliveryWorker(store, preparation);
         return await work(store, () => new SingleApprovalDeliveryTask(config.profile.tenantId, scheduler, worker), config);
@@ -68,7 +75,7 @@ export async function watchLocalTeamsDeliveries(limit: number, signal: AbortSign
 }
 function pendingSummary(result: LocalTeamsPendingResult) { const counts = { SENT: 0, REJECTED: 0, OUTCOME_UNKNOWN: 0, DEFERRED: 0, IDLE: 0 }; for (const item of result.results)
     counts[item.status]++; return { counts, text: `Approval delivery batch: attempted=${result.results.length} sent=${counts.SENT} rejected=${counts.REJECTED} unknown=${counts.OUTCOME_UNKNOWN} deferred=${counts.DEFERRED} idle=${counts.IDLE} not-started=${result.notStarted} recovered-expired=${result.recovered.expired} recovered-unknown=${result.recovered.unknown}\n` }; }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntrypoint(import.meta.url, process.argv[1])) {
     const args = process.argv.slice(2), mode = args[0], valid = args.length === 2 && (mode === '--action' || ((mode === '--pending' || mode === '--watch') && /^(?:[1-9]|1[0-9]|2[0-5])$/.test(args[1]!)));
     if (!valid) {
         process.stderr.write('Local approval delivery requires --action ID, --pending LIMIT or --watch LIMIT.\n');

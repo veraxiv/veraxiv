@@ -42,6 +42,21 @@ test('OTLP exporter requires HTTPS outside loopback and reports failed export wi
   assert.equal(telemetry.droppedRecords(), 3);
 });
 
+test('invalid tenant and unexpected record fields do not reach exports', async () => {
+  const exported = [];
+  const telemetry = new ControlTelemetry(new URL('http://127.0.0.1:4318/'), async (_url, init) => {
+    exported.push(init.body);
+    return new Response(null, { status: 200 });
+  });
+  telemetry.record({event:'action.propose',requestId:'request-1',traceId:'a'.repeat(32),spanId:'b'.repeat(16),
+    tenantId:'invalid tenant private-canary',status:200,durationMs:1,startedAtNs:'1000000',endedAtNs:'2000000',
+    privateField:'unexpected-private-canary'});
+  await telemetry.flush();
+  assert.equal(exported.length, 3);
+  assert.equal(JSON.stringify(exported).includes('private-canary'), false);
+  assert.equal(JSON.stringify(exported).includes('tenant.id'), false);
+});
+
 test('control server emits tenant-bound request telemetry without request body or selector data', async (t) => {
   const records = [];
   const telemetry = { record: (value) => records.push(value) };

@@ -1,6 +1,6 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { randomUUID } from "node:crypto";
-import type { HistoricalCase, PolicyAuditMutation, PolicyRecord, PolicyStore, SignedEnvelope } from "./policy-lifecycle.js";
+import type { ConfigurationDraft, HistoricalCase, PolicyAuditMutation, PolicyRecord, PolicyStore, SignedEnvelope } from "./policy-lifecycle.js";
 import { referenceCaseBytes, policyRequirements } from "./policy-lifecycle.js";
 
 type Row = QueryResultRow & {
@@ -11,6 +11,7 @@ type Row = QueryResultRow & {
   bundle_bytes: Buffer | null; bundle_digest: string | null; bundle_envelope_digest: string | null; activation_bytes: Buffer | null;
   activation_digest: string | null; activation_generation: string | null;
   requirements: PolicyRecord["requirements"] | null;
+  generic_policy: PolicyRecord["genericPolicy"] | null;
 };
 
 /**
@@ -21,6 +22,33 @@ export class PostgresPolicyStore implements PolicyStore {
   constructor(private readonly pool: Pool) {}
 
   async close() { await this.pool.end(); }
+
+  async createConfigurationDraft(record:PolicyRecord,audit:PolicyAuditMutation,configuration:ConfigurationDraft){
+    return this.withTenant(record.tenantId,async client=>{
+      const key=await client.query(`SELECT principal_id,target_ref FROM vrx_control.agent_configuration_keys
+        WHERE tenant_id=$1 AND credential_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`,[record.tenantId,configuration.credentialId]);
+      if(key.rows[0]?.principal_id!==record.ownerId||key.rows[0]?.target_ref!==configuration.targetRef)throw Error("CONFIGURATION_CREDENTIAL_REJECTED");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[JSON.stringify([record.tenantId,configuration.credentialId,configuration.idempotencyKey])]);
+      if(!(await client.query('SELECT credential_id FROM vrx_control.agent_configuration_keys WHERE tenant_id=$1 AND credential_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()',[record.tenantId,configuration.credentialId])).rowCount)throw Error('CONFIGURATION_CREDENTIAL_REJECTED');
+      const prior=await client.query(`SELECT request_digest,policy_id FROM vrx_control.agent_configuration_drafts
+        WHERE tenant_id=$1 AND credential_id=$2 AND idempotency_key=$3`,[record.tenantId,configuration.credentialId,configuration.idempotencyKey]);
+      if(prior.rows[0]){
+        if(prior.rows[0].request_digest!==configuration.requestDigest)throw Error("CONFIGURATION_IDEMPOTENCY_CONFLICT");
+        const previous=await client.query<Row>("SELECT * FROM vrx_control.policy_records WHERE tenant_id=$1 AND policy_id=$2",[record.tenantId,prior.rows[0].policy_id]);
+        if(!previous.rows[0])throw Error("CONFIGURATION_DRAFT_UNAVAILABLE");return decode(previous.rows[0]);
+      }
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[JSON.stringify([record.tenantId,"policy-bundle",record.bundleId])]);
+      if(!(await client.query('SELECT credential_id FROM vrx_control.agent_configuration_keys WHERE tenant_id=$1 AND credential_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()',[record.tenantId,configuration.credentialId])).rowCount)throw Error('CONFIGURATION_CREDENTIAL_REJECTED');
+      const version=await client.query("SELECT coalesce(max(version),0)+1 AS version FROM vrx_control.policy_records WHERE tenant_id=$1 AND bundle_id=$2",[record.tenantId,record.bundleId]);
+      const next=Object.freeze({...record,version:Number(version.rows[0].version)});
+      await writeRecord(client,next);await writePolicyAudit(client,next,audit);
+      await client.query(`INSERT INTO vrx_control.agent_configuration_drafts(tenant_id,credential_id,idempotency_key,request_digest,policy_id,target_ref,scenarios)
+        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,[record.tenantId,configuration.credentialId,configuration.idempotencyKey,configuration.requestDigest,record.id,configuration.targetRef,JSON.stringify(configuration.scenarios)]);
+      await client.query(`INSERT INTO vrx_control.agent_configuration_audit(tenant_id,event_id,actor_id,operation,object_id,content_digest)
+        VALUES($1,$2,$3,'SUBMIT_DRAFT',$4,$5)`,[record.tenantId,randomUUID(),record.ownerId,record.id,configuration.requestDigest]);
+      return next;
+    });
+  }
 
   async get(tenantId: string, id: string) {
     return this.withTenant(tenantId, async (client) => {
@@ -147,6 +175,7 @@ export class PostgresPolicyStore implements PolicyStore {
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('veraxiv.tenant_id',$1,true)", [tenantId]);
+      await client.query("SELECT set_config('veraxiv.policy_contract_version','2.0',true)");
       const result = await operation(client);
       await client.query("COMMIT");
       return result;
@@ -178,8 +207,8 @@ async function writeRecord(client: PoolClient, record: PolicyRecord) {
   await client.query(
     `INSERT INTO vrx_control.policy_records
       (tenant_id,policy_id,owner_principal_id,reviewer_principal_id,bundle_id,engine_version,version,files,stage,
-       test_evidence,simulation,review_digest,bundle_payload,bundle_bytes,bundle_digest,bundle_envelope_digest,activation_bytes,activation_digest,activation_generation,requirements)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,$20::jsonb)
+       test_evidence,simulation,review_digest,bundle_payload,bundle_bytes,bundle_digest,bundle_envelope_digest,activation_bytes,activation_digest,activation_generation,requirements,generic_policy)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,$20::jsonb,$21::jsonb)
      ON CONFLICT (tenant_id,policy_id) DO UPDATE SET
        reviewer_principal_id=EXCLUDED.reviewer_principal_id, stage=EXCLUDED.stage,
        test_evidence=EXCLUDED.test_evidence, simulation=EXCLUDED.simulation, review_digest=EXCLUDED.review_digest,
@@ -192,7 +221,7 @@ async function writeRecord(client: PoolClient, record: PolicyRecord) {
       record.simulation ? JSON.stringify(record.simulation) : null, record.reviewDigest ?? null,
       record.bundlePayload ? JSON.stringify(record.bundlePayload) : null, bundle ? Buffer.from(bundle.bytes) : null,
       bundle?.digest ?? null, bundle?.envelopeDigest ?? null, activation ? Buffer.from(activation.bytes) : null, activation?.digest ?? null,
-      record.activationGeneration ?? null, JSON.stringify(policyRequirements(record.requirements))],
+      record.activationGeneration ?? null, JSON.stringify(policyRequirements(record.requirements)),record.genericPolicy?JSON.stringify(record.genericPolicy):null],
   );
 }
 
@@ -206,6 +235,7 @@ function decode(row: Row): PolicyRecord {
       required_facts:row.bundle_payload.required_facts,required_signals:row.bundle_payload.required_signals,required_approvals:row.bundle_payload.required_approvals,
     } : undefined)),
     ...(row.test_evidence ? { testEvidence: row.test_evidence } : {}),
+    ...(row.generic_policy ? {genericPolicy:Object.freeze(row.generic_policy)} : {}),
     ...(row.simulation ? { simulation: row.simulation } : {}),
     ...(row.reviewer_principal_id ? { reviewerId: row.reviewer_principal_id } : {}),
     ...(row.review_digest ? { reviewDigest: row.review_digest } : {}),

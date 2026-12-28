@@ -60,12 +60,12 @@ log append. An unavailable log leaves exact signed bytes pending for an
 idempotent retry. It advances to `COMMITTED` only after matching the receipt
 ID/digest and independently verifying the trusted checkpoint signature and
 inclusion proof. The process is intentionally one-shot; a local supervisor
-may invoke it periodically. No target credentials or target APIs are present.
+may invoke it periodically. No target credentials or cloud APIs are present.
 
 ## Current limits
 
 This is a single-tenant local reference worker with file-backed Ed25519
-custody. Production must use the S17 KMS/HSM signer boundary and a trusted
+custody. Production must use the S17 KMS/HSM signer boundary and a hosted
 tenant-to-key resolver. The verifier checks the receipt, empty evidence root,
 checkpoint, and inclusion proof; action/policy proof disclosure and a signed
 execution-result evidence record are not generated here. Approval references

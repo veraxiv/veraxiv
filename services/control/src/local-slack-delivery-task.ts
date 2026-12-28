@@ -1,7 +1,9 @@
-import { pathToFileURL } from 'node:url';
+import { isEntrypoint } from './entrypoint.js';
 import { Pool } from 'pg';
 import { loadLocalSlackDeliveryConfiguration } from './local-slack-delivery-configuration.js';
 import { PostgresApprovalDeliveryStore } from './approval-delivery-store.js';
+import { PostgresSlackDeliveryCapture } from './slack-delivery-capture.js';
+import { LocalSlackCaptureWitness } from './local-slack-capture-witness.js';
 import { NativeSlackReviewScheduler } from './approval-delivery-scheduler.js';
 import { ConfiguredNativeSlackDeliveryPreparation, acknowledgeSlackConfiguration } from './approval-delivery-settings.js';
 import { ApprovalDeliveryWorker } from './approval-delivery-worker.js';
@@ -17,13 +19,23 @@ function configuration() {
     Object.assign(process.env, config.nativeEnvironment);
     return config;
 }
-async function runtime<T>(work: (store: PostgresApprovalDeliveryStore, task: () => SingleApprovalDeliveryTask, config: ReturnType<typeof configuration>) => Promise<T>): Promise<T> {
+async function runtime<T>(work: (
+    store: PostgresApprovalDeliveryStore,
+    task: () => SingleApprovalDeliveryTask,
+    config: ReturnType<typeof configuration>,
+    scheduler: NativeSlackReviewScheduler,
+) => Promise<T>): Promise<T> {
     const config = configuration(), pool = new Pool(config.database);
     try {
-        const store = new PostgresApprovalDeliveryStore(pool), scheduler = new NativeSlackReviewScheduler(store, config.profile, config.assertionSource, config.identitySource, config.gatewaySocket);
+        const selection = process.env.VERAXIV_LOCAL_SLACK_CAPTURE;
+        if (selection !== undefined && selection !== 'continuity-v1') throw unavailable();
+        const capture = selection === 'continuity-v1'
+            ? new PostgresSlackDeliveryCapture(new LocalSlackCaptureWitness())
+            : undefined;
+        const store = new PostgresApprovalDeliveryStore(pool, capture), scheduler = new NativeSlackReviewScheduler(store, config.profile, config.assertionSource, config.identitySource, config.gatewaySocket);
         const preparation = new ConfiguredNativeSlackDeliveryPreparation(store, [config.profile], config.assertionSource, config.identitySource, config.gatewaySocket, fetch, () => Date.now(), o => acknowledgeSlackConfiguration(o, config.assertionSource, config.identitySource));
         const worker = new ApprovalDeliveryWorker(store, preparation);
-        return await work(store, () => new SingleApprovalDeliveryTask(config.profile.tenantId, scheduler, worker), config);
+        return await work(store, () => new SingleApprovalDeliveryTask(config.profile.tenantId, scheduler, worker), config, scheduler);
     }
     catch {
         throw unavailable();
@@ -31,6 +43,10 @@ async function runtime<T>(work: (store: PostgresApprovalDeliveryStore, task: () 
     finally {
         await pool.end();
     }
+}
+/** Use the native settings and review context to persist a job without dispatch. */
+export async function enqueueLocalSlackReview(actionId: string): Promise<string> {
+    return runtime(async (_store, _task, _config, scheduler) => scheduler.enqueue(actionId));
 }
 /** Dedicated private runtime only. Importing starts no process/provider call. */
 export async function runLocalSlackDeliveryTask(actionId: string) { if (typeof actionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actionId))
@@ -68,7 +84,7 @@ export async function watchLocalSlackDeliveries(limit: number, signal: AbortSign
 }
 function pendingSummary(result: LocalSlackPendingResult) { const counts = { SENT: 0, REJECTED: 0, OUTCOME_UNKNOWN: 0, DEFERRED: 0, IDLE: 0 }; for (const item of result.results)
     counts[item.status]++; return { counts, text: `Approval delivery batch: attempted=${result.results.length} sent=${counts.SENT} rejected=${counts.REJECTED} unknown=${counts.OUTCOME_UNKNOWN} deferred=${counts.DEFERRED} idle=${counts.IDLE} not-started=${result.notStarted} recovered-expired=${result.recovered.expired} recovered-unknown=${result.recovered.unknown}\n` }; }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntrypoint(import.meta.url, process.argv[1])) {
     const args = process.argv.slice(2), mode = args[0], valid = args.length === 2 && (mode === '--action' || ((mode === '--pending' || mode === '--watch') && /^(?:[1-9]|1[0-9]|2[0-5])$/.test(args[1]!)));
     if (!valid) {
         process.stderr.write('Local approval delivery requires --action ID, --pending LIMIT or --watch LIMIT.\n');

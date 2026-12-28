@@ -9,10 +9,12 @@ use chrono::{DateTime, Utc};
 use postgres::{Row, Transaction};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use veraxiv_crypto::{Algorithm, TrustedKey};
+use veraxiv_crypto::TrustedKey;
 use veraxiv_identity::store::{
     AuthenticatedContext, CurrentIdentity, IdentityStore, Operator, fresh_id,
 };
+#[path="human_grant_store.rs"]
+mod human_grant_store;
 
 /// Server-owned configuration, never selected from a grant/request body.
 #[derive(Clone)]
@@ -62,11 +64,25 @@ impl Authority {
         }
         Ok(now())
     }
+    fn clock_window(&self,actor:Option<&CurrentIdentity<'_>>)->Result<(DateTime<Utc>,DateTime<Utc>)> {
+        if self.uncertainty_ms>self.tolerance_ms {return Err(Error::Clock);}
+        if let Some(actor)=actor {
+            let (lower,upper)=actor.clock().bounds().map_err(|_|Error::Clock)?;
+            if actor.managed_operation().is_some() && upper.signed_duration_since(lower).num_milliseconds()>self.tolerance_ms as i64 {return Err(Error::Clock);}
+            Ok((lower,upper))
+        } else {let now=self.clock()?;Ok((now,now))}
+    }
+    fn node_current(&self,node:&Node,actor:Option<&CurrentIdentity<'_>>,capacity:bool)->Result<()> {
+        let (lower,upper)=self.clock_window(actor)?;
+        node.current(lower,capacity)?;
+        node.current(upper,capacity)
+    }
     fn lock(&self, tx: &mut Transaction<'_>) -> Result<()> {
         tx.query_one(
             "SELECT set_config('veraxiv.tenant_id',$1,true)",
             &[&self.tenant],
         )?;
+        tx.query_one("SELECT set_config('veraxiv.delegation_contract_version','2.0',true)",&[])?;
         tx.query_opt(
             "SELECT * FROM vrx_delegation.lock_trust($1,$2)",
             &[&self.tenant, &self.profile],
@@ -79,7 +95,8 @@ impl Authority {
         }
         Ok(())
     }
-    fn trust(&self, tx: &mut Transaction<'_>) -> Result<Trust> {
+    fn trust(&self, tx: &mut Transaction<'_>) -> Result<Trust> {self.trust_current(tx,None)}
+    fn trust_current(&self, tx: &mut Transaction<'_>,actor:Option<&CurrentIdentity<'_>>) -> Result<Trust> {
         let row = tx
             .query_opt(
                 "SELECT * FROM vrx_delegation.trust WHERE tenant_id=$1 AND profile_id=$2",
@@ -87,7 +104,7 @@ impl Authority {
             )?
             .ok_or(Error::Signature)?;
         let expiry: i64 = row.get("fresh_until");
-        if self.clock()?.timestamp_millis() >= expiry {
+        if self.clock_window(actor)?.1.timestamp_millis() >= expiry {
             return Err(Error::Expired);
         }
         let history = parse_stored(row.get("history"))?;
@@ -207,7 +224,8 @@ impl Authority {
         leaf: &str,
         trust: &Trust,
         check_capacity: bool,
-    ) -> Result<Vec<Node>> {
+    ) -> Result<Vec<Node>> {self.chain_current(tx,leaf,trust,check_capacity,None)}
+    fn chain_current(&self,tx:&mut Transaction<'_>,leaf:&str,trust:&Trust,check_capacity:bool,actor:Option<&CurrentIdentity<'_>>)->Result<Vec<Node>> {
         let mut nodes = Vec::new();
         let mut next = leaf.to_owned();
         let mut seen = HashSet::new();
@@ -230,8 +248,8 @@ impl Authority {
             if aggregate > 1_048_576 {
                 return Err(Error::Malformed);
             }
-            node.current(self.clock()?, check_capacity)?;
-            self.verify(&node.envelope.clone().ok_or(Error::Signature)?, trust)?;
+            self.node_current(&node,actor,check_capacity)?;
+            self.verify_current(&node.envelope.clone().ok_or(Error::Signature)?, trust,actor)?;
             self.principal(tx, text(&node.payload, "issuer_principal_id")?)?;
             self.principal(tx, text(&node.payload, "subject_principal_id")?)?;
             let ancestry = node.payload["ancestry"].clone();
@@ -250,7 +268,7 @@ impl Authority {
                 }
                 "root" => {
                     let root = self.node(tx, "root", text(&ancestry["root_authority"], "id")?)?;
-                    root.current(self.clock()?, check_capacity)?;
+                    self.node_current(&root,actor,check_capacity)?;
                     self.principal(tx, text(&root.payload, "issuer_principal_id")?)?;
                     if root.digest != text(&ancestry["root_authority"], "digest")?
                         || root.payload["issuer_principal_id"]
@@ -267,7 +285,8 @@ impl Authority {
             }
         }
     }
-    fn verify(&self, envelope: &Value, trust: &Trust) -> Result<String> {
+    fn verify(&self, envelope: &Value, trust: &Trust) -> Result<String> {self.verify_current(envelope,trust,None)}
+    fn verify_current(&self, envelope: &Value, trust: &Trust,actor:Option<&CurrentIdentity<'_>>) -> Result<String> {
         let raw = serde_json::to_vec(envelope).map_err(|_| Error::Malformed)?;
         if raw.len() > 65_536 {
             return Err(Error::Malformed);
@@ -280,7 +299,7 @@ impl Authority {
                     && envelope["payload"]["issuer"] == k.issuer
             })
             .ok_or(Error::Signature)?;
-        let n = self.clock()?;
+        let n = self.clock_window(actor)?.1;
         // Compromise is current authority invalidation even for signatures made
         // before the compromise cutoff. Retirement alone preserves old grants.
         if key.entire_history_invalid
@@ -289,7 +308,9 @@ impl Authority {
         {
             return Err(Error::Signature);
         }
-        veraxiv_crypto::verify_envelope(&raw, "delegation-grant", &self.tenant, &trust.keys, self.p256_enabled)
+        (if envelope["payload"]["schema_version"]=="2.0"{
+            veraxiv_crypto::v2::verify_envelope(&raw,"delegation-grant",&self.tenant,&trust.keys,self.p256_enabled)
+        }else{veraxiv_crypto::verify_envelope(&raw,"delegation-grant",&self.tenant,&trust.keys,self.p256_enabled)})
             .map(|f| f.object_digest)
             .map_err(|_| Error::Signature)
     }
@@ -400,6 +421,7 @@ impl Authority {
         identity.with_operator(operator,&self.tenant,|tx|self.lock(tx),|tx,_,actor| {
             if let Some(result)=self.old(tx,actor,"install",key,&d)? {return Ok(result);}
             active(v,self.clock()?)?;
+            if v["schema_version"]=="2.0"{tx.query_one("SELECT vrx_delegation.raise_contract_floor($1)",&[&self.tenant])?;}
             let id=text(v,if kind=="root"{"authority_id"}else{"ceiling_id"})?;
             let dg=digest(schema,v)?;
             if kind=="root" {
@@ -477,9 +499,10 @@ impl Authority {
         let mut nonce = [0u8; 32];
         getrandom::getrandom(&mut nonce).map_err(|_| Error::Storage)?;
         v["nonce"] = json!(URL_SAFE_NO_PAD.encode(nonce));
-        let signed = signer
-            .sign(&serde_json::to_vec(&v).map_err(|_| Error::Malformed)?, n)
-            .map_err(|_| Error::Signature)?;
+        let raw=serde_json::to_vec(&v).map_err(|_|Error::Malformed)?;
+        let signed=if v["schema_version"]=="2.0"{
+            veraxiv_crypto::signing::sign_exact_v2(signer,&raw,n,self.p256_enabled)
+        }else{signer.sign(&raw,n)}.map_err(|_|Error::Signature)?;
         let envelope = veraxiv_crypto::parse(&signed).map_err(|_| Error::Malformed)?;
         self.import_inner(
             identity,
@@ -687,6 +710,43 @@ impl Authority {
         )
     }
 
+    fn scope_state(&self,tx:&mut Transaction<'_>,actor:&CurrentIdentity<'_>,leaf:&str,capacity:bool)->Result<ScopeState>{
+        self.actor(actor)?;
+        let trust = self.trust_current(tx,Some(actor))?;
+        let nodes = self.chain_current(tx, leaf, &trust, capacity,Some(actor))?;
+        if nodes.last().unwrap().payload["subject_principal_id"] != actor.principal() {
+            return Err(Error::Missing);
+        }
+        let ceiling_row=tx.query_opt("SELECT id FROM vrx_delegation.ceilings WHERE tenant_id=$1 AND agent_id=$2 AND status='active'",&[&self.tenant,&actor.agent()])?.ok_or(Error::Missing)?;
+        let ceiling = self.node(tx, "ceiling", ceiling_row.get(0))?;
+        self.node_current(&ceiling,Some(actor),false)?;
+        let mut scope = Scope::parse(&ceiling.payload["scope"])?;
+        let mut authority_until = time(&ceiling.payload, "expires_at")?.timestamp_millis();
+        for node in nodes.iter().filter(|n| n.kind == "grant") {
+            let key = trust
+                .keys
+                .iter()
+                .find(|k| node.payload["key_id"] == k.key_id && node.payload["issuer"] == k.issuer)
+                .ok_or(Error::Signature)?;
+            authority_until = authority_until.min(key.not_after.timestamp_millis());
+            // A known compromise cutoff must also bound work after this
+            // snapshot, including credential and lock waits. Retirement alone
+            // continues to preserve previously issued grants.
+            if let Some(invalid_from) = key.invalid_from {
+                authority_until = authority_until.min(invalid_from.timestamp_millis());
+            }
+        }
+        for node in &nodes {
+            scope.intersection(&Scope::parse(&node.payload["scope"])?)?;
+            authority_until = authority_until
+                .min(time(&node.payload, "expires_at")?.timestamp_millis())
+                .min(node.issuer_expiry_ms);
+        }
+        let until=authority_until.min(trust.expiry).min((actor.valid_until() as i64)*1000);
+        actor.require_valid_until_ms(until);
+        if self.clock_window(Some(actor))?.1.timestamp_millis()>=until{return Err(Error::Expired);}
+        Ok(ScopeState{scope,nodes,ceiling,trust,until,authority_until})
+    }
     fn snapshot(
         &self,
         tx: &mut Transaction<'_>,
@@ -695,41 +755,20 @@ impl Authority {
         facts: &Value,
         capacity: bool,
     ) -> Result<(Value, Vec<Node>)> {
-        self.actor(actor)?;
-        validate("delegation-action-facts", facts)?;
-        let trust = self.trust(tx)?;
-        let nodes = self.chain(tx, leaf, &trust, capacity)?;
-        if nodes.last().unwrap().payload["subject_principal_id"] != actor.principal() {
-            return Err(Error::Missing);
-        }
-        let ceiling_row=tx.query_opt("SELECT id FROM vrx_delegation.ceilings WHERE tenant_id=$1 AND agent_id=$2 AND status='active'",&[&self.tenant,&actor.agent()])?.ok_or(Error::Missing)?;
-        let ceiling = self.node(tx, "ceiling", ceiling_row.get(0))?;
-        ceiling.current(self.clock()?, false)?;
-        let mut scope = Scope::parse(&ceiling.payload["scope"])?;
-        let mut until = time(&ceiling.payload, "expires_at")?
-            .timestamp_millis()
-            .min(trust.expiry)
-            .min((actor.valid_until() as i64) * 1000);
-        for node in nodes.iter().filter(|n| n.kind == "grant") {
-            let key = trust
-                .keys
-                .iter()
-                .find(|k| node.payload["key_id"] == k.key_id && node.payload["issuer"] == k.issuer)
-                .ok_or(Error::Signature)?;
-            until = until.min(key.not_after.timestamp_millis());
-        }
-        for node in &nodes {
-            scope.intersection(&Scope::parse(&node.payload["scope"])?)?;
-            until = until
-                .min(time(&node.payload, "expires_at")?.timestamp_millis())
-                .min(node.issuer_expiry_ms);
-        }
+        validate("delegation-action-facts",facts)?;
+        let ScopeState{scope,nodes,ceiling,trust,until,..}=self.scope_state(tx,actor,leaf,capacity)?;
         scope.check(facts)?;
         let (profile, revision, key) = actor.profile();
         let snapshot = json!({"schema_version":"1.0","tenant_id":self.tenant,"organization_id":self.organization,"principal_id":actor.principal(),"agent_id":actor.agent(),"instance_id":actor.instance(),"identity_generation":actor.generation(),"delegation_generation":self.generation(tx)?,"trust_refs":[{"profile_kind":"identity","profile_id":profile,"revision":revision,"key_digest":key},{"profile_kind":"delegation","profile_id":self.profile,"revision":trust.revision,"key_digest":trust.digest}],"root_ref":nodes[0].reference(),"ceiling_ref":ceiling.reference(),"chain":nodes[1..].iter().map(Node::reference).collect::<Vec<_>>(),"effective_scope":scope.value(),"obligations":scope.obligations(),"valid_until":instant(DateTime::from_timestamp_millis(until).ok_or(Error::Clock)?)});
+        let mut snapshot=snapshot;
+        if facts["schema_version"]=="2.0"{
+            snapshot["schema_version"]=json!("2.0");snapshot["kind"]=json!("delegation-state");
+            snapshot["action_digest"]=facts["action_digest"].clone();snapshot["arguments_commitment"]=facts["arguments_commitment"].clone();
+            snapshot["budget_definition_digest"]=json!(veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&json!(["veraxiv:generic-budget-definitions:v2",[]])).map_err(|_|Error::Malformed)?));
+        }
         validate("delegation-state", &snapshot)?;
         actor.require_valid_until_ms(until);
-        if self.clock()?.timestamp_millis() >= until {
+        if self.clock_window(Some(actor))?.1.timestamp_millis() >= until {
             return Err(Error::Expired);
         }
         Ok((snapshot, nodes))
@@ -747,7 +786,7 @@ impl Authority {
             if request.get("expected_state_digest").is_some_and(|d|d.as_str()!=Some(&dg)) {return Err(Error::Stale);}
             let generation=self.generation(tx)?;
             self.event(tx,actor.principal(),"validate",text(request,"leaf_id")?,1,generation,Some(text(&request["facts"],"action_id")?))?;
-            Ok(json!({"schema_version":"1.0","status":"VALID","tenant_id":self.tenant,"action_id":request["facts"]["action_id"],"state_digest":dg,"snapshot":snapshot}))
+            Ok(json!({"schema_version":snapshot["schema_version"],"status":"VALID","tenant_id":self.tenant,"action_id":request["facts"]["action_id"],"state_digest":dg,"snapshot":snapshot}))
         })
     }
     pub fn inspect(
@@ -883,6 +922,14 @@ impl Authority {
     /// In-process claim composition only. No workload/admin wire operation can
     /// call this or turn its result into a dispatch permit. T11 adds signed ALLOW
     /// and durable claim checks in the same transaction via the methods below.
+    /// Final native fence for an already durably consumed action. The installed
+    /// driver alone may perform its deadline-bounded send inside this closure.
+    pub fn with_dispatch_claim<T>(&self,identity:&mut IdentityStore,context:&AuthenticatedContext,deadline_ms:i64,
+        operation:impl FnOnce(&mut ClaimTransaction<'_,'_>)->Result<T>)->Result<T>{
+        identity.with_dispatch_current(context,deadline_ms,|tx|self.lock(tx),|tx,actor|{
+            self.actor(actor)?;let mut claim=ClaimTransaction{authority:self,tx,actor};operation(&mut claim)
+        })
+    }
     pub fn with_claim<T>(
         &self,
         identity: &mut IdentityStore,
@@ -904,6 +951,27 @@ impl Authority {
         )
     }
 }
+struct ScopeState{scope:Scope,nodes:Vec<Node>,ceiling:Node,trust:Trust,until:i64,authority_until:i64}
+/// Current transaction-scoped grant data for native task narrowing. It is not a
+/// permission to dispatch and has no public wire/deserialization constructor.
+/// Read-only current ancestry facts. This type cannot supply mutation capacity
+/// or be passed to the generic dispatch/admission APIs.
+pub struct GenericReadScope{scope:crate::generic_scope::GenericScope}
+impl GenericReadScope{pub fn scope(&self)->&crate::generic_scope::GenericScope{&self.scope}}
+pub struct GenericScopeFacts{scope:crate::generic_scope::GenericScope,valid_until:DateTime<Utc>,authority_until:DateTime<Utc>,generation:i64,leaf_ref:Value,ancestry_digest:String,root_use_limit:u64,budget_scopes:Vec<Value>}
+impl GenericScopeFacts{
+    pub fn scope(&self)->&crate::generic_scope::GenericScope{&self.scope}
+    pub fn valid_until(&self)->DateTime<Utc>{self.valid_until}
+    /// Grant/ceiling/issuer lifetime only. Task creation must additionally bind
+    /// the current instance/binding lifetime; fresh authentication is required
+    /// for each later action and cannot refresh this immutable task deadline.
+    pub fn authority_until(&self)->DateTime<Utc>{self.authority_until}
+    pub fn generation(&self)->i64{self.generation}
+    pub fn leaf_ref(&self)->&Value{&self.leaf_ref}
+    pub fn ancestry_digest(&self)->&str{&self.ancestry_digest}
+    pub fn root_use_limit(&self)->u64{self.root_use_limit}
+    pub fn budget_scopes(&self)->&[Value]{&self.budget_scopes}
+}
 pub struct ClaimTransaction<'a, 'tx> {
     authority: &'a Authority,
     tx: &'a mut Transaction<'tx>,
@@ -919,6 +987,39 @@ impl<'a, 'tx> ClaimTransaction<'a, 'tx> {
 
     pub fn identity(&self) -> &CurrentIdentity<'_> {
         self.actor
+    }
+    /// Cross-crate native composition under these same current identity and
+    /// authority locks. No wire context or extra permission is constructed.
+    pub fn with_locked_identity<T,E>(&mut self,operation:impl FnOnce(&mut Transaction<'tx>,&CurrentIdentity<'_>)->std::result::Result<T,E>)->std::result::Result<T,E>{
+        operation(self.tx,self.actor)
+    }
+
+    /// The existing full ancestry/trust/ceiling path, without inventing an
+    /// action's resource/effect facts merely to create a bounded task.
+    pub fn generic_scope(&mut self,leaf:&str)->Result<GenericScopeFacts>{self.generic_scope_capacity(leaf,true)}
+    pub fn generic_scope_for_read(&mut self,leaf:&str)->Result<GenericReadScope>{
+        let state=self.authority.scope_state(self.tx,self.actor,leaf,false)?;
+        Ok(GenericReadScope{scope:crate::generic_scope::GenericScope::parse(&state.scope.value())?})
+    }
+
+    /// Existing reservation/consumption proves OWN capacity, never new capacity.
+    /// Exact current identity, ancestry, ceiling and revocation checks still run.
+    pub fn generic_scope_for_action(&mut self,leaf:&str,action:&str,digest:&str)->Result<GenericScopeFacts>{
+        let row=self.tx.query_opt("SELECT leaf_id,principal_id,action_digest,status FROM vrx_delegation.ledger WHERE tenant_id=$1 AND action_id=$2",&[&self.actor.tenant(),&action])?;
+        if let Some(row)=row{
+            if row.get::<_,&str>("leaf_id")!=leaf||row.get::<_,&str>("principal_id")!=self.actor.principal()||row.get::<_,&str>("action_digest")!=digest||!["RESERVED","CONSUMED"].contains(&row.get::<_,&str>("status")){return Err(Error::Conflict);}
+            self.generic_scope_capacity(leaf,false)
+        }else{self.generic_scope_capacity(leaf,true)}
+    }
+    fn generic_scope_capacity(&mut self,leaf:&str,capacity:bool)->Result<GenericScopeFacts>{
+        let state=self.authority.scope_state(self.tx,self.actor,leaf,capacity)?;
+        let scope=crate::generic_scope::GenericScope::parse(&state.scope.value())?;
+        let ancestry_digest=veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&json!(["veraxiv:generic-delegation-chain:v2",self.actor.tenant(),state.nodes.iter().map(Node::reference).collect::<Vec<_>>(),state.ceiling.reference()])).map_err(|_|Error::Malformed)?);
+        let root_use_limit=u64::try_from(state.nodes.iter().find(|n|n.kind=="root").ok_or(Error::Missing)?.cap).map_err(|_|Error::Malformed)?;
+        let mut budget_scopes=state.nodes.iter().map(|n|json!({"kind":n.kind,"id":n.id,"scope":n.payload["scope"],"expires_at":n.payload["expires_at"]})).collect::<Vec<_>>();
+        budget_scopes.push(json!({"kind":"ceiling","id":state.ceiling.id,"scope":state.ceiling.payload["scope"],"expires_at":state.ceiling.payload["expires_at"]}));
+        Ok(GenericScopeFacts{budget_scopes,scope,valid_until:DateTime::from_timestamp_millis(state.until).ok_or(Error::Clock)?,authority_until:DateTime::from_timestamp_millis(state.authority_until).ok_or(Error::Clock)?,ancestry_digest,root_use_limit,
+            generation:self.authority.generation(self.tx)?,leaf_ref:state.nodes.last().ok_or(Error::Missing)?.reference()})
     }
 
     /// Revalidates a proposed action against the current delegation chain and
@@ -976,7 +1077,7 @@ impl<'a, 'tx> ClaimTransaction<'a, 'tx> {
             }
         }
         for node in &nodes {
-            node.current(a.clock()?, true)?;
+            a.node_current(node,Some(self.actor),true)?;
         }
         if old.is_some() {
             self.tx.execute("UPDATE vrx_delegation.ledger SET status='RESERVED',fence=$3,version=version+1 WHERE tenant_id=$1 AND action_id=$2",&[&a.tenant,&action,&fence])?;
@@ -1119,6 +1220,7 @@ fn mutation(
 ) -> Value {
     let mut result = json!({"schema_version":"1.0","tenant_id":t,"object_id":id,"digest":d,"status":status,"version":v,"delegation_generation":g,"event_id":event});
     if let Some(e) = envelope {
+        result["schema_version"]=e["payload"]["schema_version"].clone();
         result["envelope"] = e.clone();
     }
     result

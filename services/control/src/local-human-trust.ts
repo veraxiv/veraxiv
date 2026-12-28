@@ -5,9 +5,10 @@ import { dirname } from "node:path";
 import {rejectDuplicateJsonKeys} from "./strict-json.js";
 
 const identityMode=process.argv.includes("--identity");
-const owner=identityMode?21001:21003;
-const configPath = identityMode?"/run/identity-config/service.json":"/run/gateway-config/service.json";
-const trustPath = identityMode?"/run/identity-config/human-trust.json":"/run/gateway-config/human-trust.json";
+const delegationMode=process.argv.includes("--delegation");
+const owner=delegationMode?21002:identityMode?21001:21003;
+const configPath = delegationMode?"/run/delegation-human-trust/config.json":identityMode?"/run/identity-config/service.json":"/run/gateway-config/service.json";
+const trustPath = delegationMode?"/run/delegation-human-trust/human-trust.json":identityMode?"/run/identity-config/human-trust.json":"/run/gateway-config/human-trust.json";
 function configuration() {
   if (process.env.VERAXIV_LOCAL_BOOTSTRAP !== "development-only" || !process.geteuid || process.geteuid() !== owner) throw new Error("LOCAL_TRUST_UID_REQUIRED");
   const file = openSync(configPath,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -16,9 +17,9 @@ function configuration() {
     if (!metadata.isFile() || metadata.uid!==owner || (metadata.mode&0o777)!==0o600 || metadata.size>65536) throw new Error("PRIVATE_TRUST_CONFIG_REQUIRED");
     const bytes = readFileSync(file,"utf8");
     rejectDuplicateJsonKeys(bytes);
-    const config = JSON.parse(bytes) as {tenant_id?:string;development_local?:boolean;admin_tenants?:string[];human_admin?:{profile?:{issuer?:string;audience?:string};jwks_path?:string};approval?:{issuer?:string;audience?:string;jwks_path?:string}};
-    const scope=identityMode?{...config.human_admin?.profile,jwks_path:config.human_admin?.jwks_path}:config.approval;
-    if ((identityMode?(config.development_local!==true || config.admin_tenants?.length!==1 || config.admin_tenants[0]!=="tenant-local"):config.tenant_id!=="tenant-local")
+    const config = JSON.parse(bytes) as {tenant_id?:string;development_only?:boolean;development_local?:boolean;admin_tenants?:string[];human_admin?:{profile?:{issuer?:string;audience?:string};jwks_path?:string};approval?:{issuer?:string;audience?:string;jwks_path?:string}};
+    const scope=identityMode||delegationMode?{...config.human_admin?.profile,jwks_path:config.human_admin?.jwks_path}:config.approval;
+    if ((delegationMode?(config.development_only!==true||config.tenant_id!=="tenant-local"):identityMode?(config.development_local!==true || config.admin_tenants?.length!==1 || config.admin_tenants[0]!=="tenant-local"):config.tenant_id!=="tenant-local")
       || scope?.jwks_path!==trustPath || scope.audience!=="veraxiv-console" || scope.issuer!==process.env.VERAXIV_OIDC_ISSUER) throw new Error("LOCAL_TRUST_SCOPE_MISMATCH");
     const issuer = new URL(scope.issuer!);
     if (issuer.protocol!=="https:" || issuer.username || issuer.password || issuer.search || issuer.hash) throw new Error("HTTPS_ISSUER_REQUIRED");
@@ -76,7 +77,7 @@ async function refresh() {
 
 async function main() {
   const args=process.argv.slice(2),watch=args.includes("--watch");
-  if(args.some(arg=>!["--watch","--identity"].includes(arg)) || new Set(args).size!==args.length)throw new Error("LOCAL_TRUST_ARGUMENT_INVALID");
+  if(args.some(arg=>!["--watch","--identity","--delegation"].includes(arg)) || new Set(args).size!==args.length||identityMode&&delegationMode)throw new Error("LOCAL_TRUST_ARGUMENT_INVALID");
   do {
     const ttl = await refresh();
     if (!watch) break;

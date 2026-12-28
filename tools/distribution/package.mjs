@@ -7,31 +7,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// The public edition is self-hosted and local-first. Hosted deployment roots
-// and customer action-target adapters are not part of this source set.
-export const sourceRoots=['enforcement','services/control','services/local-bootstrap','integrations/assertions','integrations/decision','integrations/mcp','integrations/runtimeconfig','integrations/telemetry','packages','apps/web','deploy/local','tools/distribution','tools/local','infra/development','docs/tutorials','docs/runbooks','tests/product/fixtures'];
-const sourceFiles=['LICENSE','README.md','INSTALL.md','.dockerignore','.gitignore','CONTRIBUTING.md','SECURITY.md','adr/resolved/ADR-OSS-LOCAL-EDITION.md','tools/package-source-sdks.mjs','tools/release/manifest.mjs','tests/product/local-postgres-workflow.mjs','tests/product/local-docker-workflow.mjs','tests/product/local-sdk-mcp-workflow.mjs','tests/product/local-oidc-browser.mjs','tests/product/S12/fixtures/action-state-proposed.json'];
-const documents=['docs/README.md','docs/01-system-contracts.md','docs/02-sdk-and-agent-integration.md','docs/03-managed-execution.md','docs/05-security-and-conformance.md','docs/ARCHITECTURE.md','docs/CAPABILITIES.md','docs/DEPLOYMENT-OPTIONS.md','docs/FAQ.md','docs/examples/README.md','docs/examples/scenario-cookbook.md','docs/runbooks/application-secret-read.md','docs/runbooks/local-product-installation.md','docs/runbooks/model-profiles.md','docs/templates/README.md','docs/templates/action-control-profile.template.yml','docs/templates/action-scenario.template.md','docs/templates/mcp-host.example.jsonc','docs/templates/postgres-normalization.request.example.jsonc','docs/templates/task-reference.example.json','docs/tutorials/README.md','docs/tutorials/coding-agent-local.md','docs/tutorials/local-managed-database.md','docs/tutorials/sdk-event-traversal.md','docs/tutorials/sdk-human-approval.md','docs/tutorials/sdk-postgres-normalization.md','docs/tutorials/sdk-task-references.md'];
-const skipDirs=new Set(['node_modules','target','dist','build','artifacts','__pycache__','.venv','venv','.next','.wrangler','.vinext','.sites-runtime','.pnpm-store','.pytest_cache','graphify-out','test-results','playwright-report','backups','private','secrets','credentials','billing']);
-const publicDotfiles=new Set(['.env.example','.dockerignore','.gitignore']);
+export const sourceRoots=['enforcement','services/control','services/local-bootstrap','integrations','packages','policies','schemas','api','apps/web','deploy/local','deploy/cloud-local','deploy/cloud','tools/distribution','tools/community','tools/local','infra/development','docs/tutorials','docs/runbooks','docs/community','tests/product/fixtures'];
+const sourceFiles=['LICENSE','README.md','INSTALL.md','.dockerignore','tools/package-source-sdks.mjs','tools/release/manifest.mjs'];
+const documents=[];
+const skipDirs=new Set(['node_modules','target','dist','__pycache__','.venv','venv','.next','.wrangler','.vinext','.sites-runtime','.pnpm-store','graphify-out','test-results','playwright-report','backups','private','secrets','credentials']);
+const publicDotfiles=new Set(['.npmrc','.env.example','.dockerignore']);
 const secretName=/(?:^|[._-])(?:credential|credentials|secret|secrets|token|tokens|signer\.local)(?:[._-]|$)/i;
 export function excluded(relative) {
  const parts=relative.split('/'),name=parts.at(-1);
- // The Cloud Run rollback test belongs to an external action-target adapter.
- if(relative==='packages/sdk-typescript/test/rollback-contract.test.cjs')return true;
- if(parts.some(p=>p.endsWith('.egg-info')))return true;
+ // Local compiler outputs are not source, even when a tool writes beside it.
+ if(relative==='integrations/kubernetes/veraxiv-kubernetes-admission'||relative==='packages/sdk-python/build'||relative.startsWith('packages/sdk-python/build/'))return true;
  if(parts.some(p=>skipDirs.has(p)))return true;
- if(/(?:^|\/)(?:azure|cloudrun|cloud-run|kubernetes|k8s|hosted-deploy|cloud-deploy)(?:[-_./]|$)/i.test(relative))return true;
- if(/(?:^|[-_.])(?:billing|stripe|lemonsqueezy|github.*(?:merge|release|collector|state)|azure.*publication|cloud[-_.]?run|kubernetes|k8s)(?:[-_.]|$)/i.test(name))return true;
- if(relative.startsWith('apps/web/')) {
-  const webRoot=new Set(['apps/web/.gitignore','apps/web/Dockerfile.node','apps/web/next.config.ts','apps/web/package.json','apps/web/pnpm-lock.yaml','apps/web/pnpm-workspace.yaml','apps/web/postcss.config.mjs','apps/web/tsconfig.json']);
-  const webApp=new Set(['apps/web/app/page.tsx','apps/web/app/console/page.tsx','apps/web/app/docs/page.tsx','apps/web/app/layout.tsx','apps/web/app/globals.css','apps/web/app/oss-site.tsx','apps/web/app/oss-console.tsx']);
-  const webPublic=new Set(['apps/web/public/favicon.svg','apps/web/public/veraxiv-oss-banner.svg']);
-  const webDirs=new Set(['apps/web','apps/web/app','apps/web/app/console','apps/web/app/docs','apps/web/public']);
-  if(!webRoot.has(relative)&&!webApp.has(relative)&&!webPublic.has(relative)&&!webDirs.has(relative))return true;
- }
- if(relative.startsWith('docs/'))return !documents.includes(relative);
- if(relative.startsWith('apps/web/docs/'))return true;
  if(['local.env','installation.json','private.compose.json','images.compose.json'].includes(name))return true;
  if(parts.some(p=>p.startsWith('.')&&!publicDotfiles.has(p)))return true;
  if(/\.(?:pem|key|crt|p12|pfx|log|dump|tgz|tar|gz|whl|pyc|tsbuildinfo)$/i.test(name))return true;
@@ -56,7 +42,7 @@ export async function stageBundle(sourceRoot,bundle) {
  }
  for(const r of [...sourceFiles,...sourceRoots,...documents])await visit(r);
  inventory.sort((a,b)=>a.path.localeCompare(b.path,'en'));
- const manifest={format:'veraxiv-source-distribution/1',version:'0.1.0-dev',status:'UNPUBLISHED_DEVELOPMENT',editions:['oss'],files:inventory};
+ const manifest={format:'veraxiv-source-distribution/1',version:'0.1.0-dev',status:'UNPUBLISHED_DEVELOPMENT',editions:['oss','cloud-local'],files:inventory};
  await fs.writeFile(path.join(bundle,'SOURCE-INVENTORY.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
  return manifest;
 }

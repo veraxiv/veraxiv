@@ -188,9 +188,8 @@ fn run() -> Result<Vec<u8>, &'static str> {
         || now < config.not_before || now >= config.not_after {
         return Err("SIGN_ISSUANCE");
     }
-    signer
-        .sign(&payload_bytes, issued_at)
-        .map_err(signing_error_code)
+    (if payload["schema_version"]=="2.0" { signer.sign_v2(&payload_bytes,issued_at) }
+     else { signer.sign(&payload_bytes,issued_at) }).map_err(signing_error_code)
 }
 
 fn main() {

@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use veraxiv_crypto::choice_decision::ChoiceRubric;
 fn rubric() -> Value {
     json!({"type":"choice","criteria":{"read":"read","delete":"delete","unknown":"unknown"},"unknown_choice":"unknown"})

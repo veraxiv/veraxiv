@@ -3,6 +3,12 @@
 //! This crate does not grant authorization. Only the trusted runner can
 //! construct `AuthorizedAction`; adapters receive the persisted canonical
 //! action and a one-use authorization from that runner.
+#[cfg(feature="generic-runtime")]
+pub mod generic_admission;
+#[cfg(all(feature="generic-runtime",any(feature="manifest-bound-runtime",feature="acceptance-diagnostics")))]
+pub mod signing_trust;
+#[cfg(all(feature="generic-runtime",feature="acceptance-diagnostics"))]
+pub mod signing_trust_stage;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,8 +16,14 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fmt};
 use zeroize::Zeroize;
 
+pub mod kubernetes;
+pub mod cloudrun_deletion;
+pub mod cloudrun_creation;
 pub mod application_secret;
 pub mod oci_manifest;
+pub mod github_release;
+pub mod github_merge;
+pub mod github_merge_profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -36,6 +48,18 @@ pub struct TargetScope {
     pub provider: String,
     pub resource_type: String,
     pub environment: String,
+}
+
+/// Cloud Run state returned by the trusted, configured observer before action
+/// evaluation. These facts are pinned into the canonical action and rebound by
+/// the runner's action digest; they are not evidence of permission by themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudRunPreconditions {
+    pub current_image: String,
+    pub generation: String,
+    pub etag: String,
+    pub serving_revision: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -549,15 +573,15 @@ pub struct NormalizationContext<'a> {
     pub context_refs: &'a Value,
 }
 
-fn text_field<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
-    value[field].as_str().ok_or(Error::InvalidAction)
-}
 fn exact_object(value: &Value, keys: &[&str]) -> Result<()> {
     let object = value.as_object().ok_or(Error::InvalidAction)?;
     if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
         return Err(Error::InvalidAction);
     }
     Ok(())
+}
+fn text_field<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
+    value[field].as_str().ok_or(Error::InvalidAction)
 }
 fn build_intent(
     action_type: &str,
@@ -603,6 +627,120 @@ fn build_intent_version(
     Ok(action)
 }
 
+/// Normalize a strict native GitHub merge proposal. The input contains target
+/// proposal facts only; actor, tenant, delegation, idempotency and validity are
+/// supplied from the authenticated gateway context.
+pub fn normalize_github_merge(native: &Value, context: &NormalizationContext<'_>) -> Result<Value> {
+    exact_object(
+        native,
+        &[
+            "owner",
+            "repository",
+            "pr_number",
+            "base_branch",
+            "expected_head_commit",
+            "merge_method",
+        ],
+    )?;
+    let owner = text_field(native, "owner")?;
+    let repository = text_field(native, "repository")?;
+    let base_branch = text_field(native, "base_branch")?;
+    let head_commit = text_field(native, "expected_head_commit")?;
+    let merge_method = text_field(native, "merge_method")?;
+    let pr_number = native["pr_number"].as_u64().ok_or(Error::InvalidAction)?;
+    build_intent(
+        "code.merge",
+        "github-merge",
+        context,
+        serde_json::json!({
+            "provider":"github", "type":"pull_request", "owner":owner,
+            "repository":repository, "pr_number":pr_number, "base_branch":base_branch
+        }),
+        serde_json::json!({"head_commit":head_commit,"merge_method":merge_method}),
+    )
+}
+
+/// Normalize a strict Cloud Run traffic-promotion proposal. The project and
+/// environment are retained in the signed intent; no CLI command or credential
+/// path can enter through this shape.
+pub fn normalize_cloud_run_promote(
+    native: &Value,
+    preconditions: &CloudRunPreconditions,
+    context: &NormalizationContext<'_>,
+) -> Result<Value> {
+    normalize_cloud_run_change("deploy.promote", native, preconditions, context)
+}
+
+/// Rollback is an independently authorized exact deployment of a pinned image
+/// by routing traffic to an existing ready revision, never a privileged "undo last" operation.
+pub fn normalize_cloud_run_rollback(
+    native: &Value,
+    preconditions: &CloudRunPreconditions,
+    context: &NormalizationContext<'_>,
+) -> Result<Value> {
+    normalize_cloud_run_change("deploy.rollback", native, preconditions, context)
+}
+fn normalize_cloud_run_change(
+    action_type: &str,
+    native: &Value,
+    preconditions: &CloudRunPreconditions,
+    context: &NormalizationContext<'_>,
+) -> Result<Value> {
+    exact_object(
+        native,
+        &[
+            "project",
+            "region",
+            "service",
+            "environment",
+            "revision",
+            "image_digest",
+            "traffic",
+        ],
+    )?;
+    let project = text_field(native, "project")?;
+    let region = text_field(native, "region")?;
+    let service = text_field(native, "service")?;
+    let environment = text_field(native, "environment")?;
+    let revision = text_field(native, "revision")?;
+    let image_digest = text_field(native, "image_digest")?;
+    let traffic = native["traffic"].as_array().ok_or(Error::InvalidAction)?;
+    let (repository, digest) = preconditions
+        .current_image
+        .rsplit_once("@sha256:")
+        .ok_or(Error::InvalidAction)?;
+    if repository.is_empty()
+        || digest.len() != 64
+        || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !identifier(&preconditions.generation)
+        || preconditions.etag.is_empty()
+        || preconditions.etag.len() > 256
+        || preconditions
+            .etag
+            .bytes()
+            .any(|byte| !(b'!'..=b'~').contains(&byte))
+        || !identifier(&preconditions.serving_revision)
+    {
+        return Err(Error::InvalidAction);
+    }
+    build_intent(
+        action_type,
+        "gcp-cloud-run",
+        context,
+        serde_json::json!({
+            "provider":"gcp", "type":"cloud_run_service", "project":project,
+            "region":region, "service":service, "environment":environment
+        }),
+        serde_json::json!({
+            "revision":revision,"image_digest":image_digest,"traffic":traffic,
+            "expected_current_image":preconditions.current_image,
+            "expected_generation":preconditions.generation,
+            "expected_etag":preconditions.etag,
+            "expected_serving_revision":preconditions.serving_revision
+        }),
+    )
+}
+
 /// Builds the canonical database action from the adapter's protected pre-observation. The
 /// caller must source `database`, `environment`, and `target_state_digest` from trusted adapter
 /// configuration/observation; SQL remains only in the protected payload store, bound by digest.
@@ -639,6 +777,50 @@ pub fn normalize_postgres_mutation(
         context,
         resource,
         parameters,
+    )
+}
+
+/// Builds an IAM role-grant action only after a server-owned adapter has freshly observed the
+/// role's current policy state. The caller supplies that digest from trusted provider context;
+/// request bodies cannot choose target identity, environment, actor, or the observed digest.
+pub fn normalize_iam_role_grant(
+    native: &Value,
+    environment: &str,
+    target_state_digest: &str,
+    context: &NormalizationContext<'_>,
+) -> Result<Value> {
+    exact_object(
+        native,
+        &["principal_arn", "role_arn", "permissions", "resource_arns"],
+    )?;
+    let request: veraxiv_action_domains::IamRoleGrant =
+        serde_json::from_value(native.clone()).map_err(|_| Error::InvalidAction)?;
+    let raw_request =
+        veraxiv_crypto::canonicalize_value(native).map_err(|_| Error::InvalidAction)?;
+    let normalized = request
+        .normalize_with_precondition(&raw_request, target_state_digest)
+        .map_err(|_| Error::InvalidAction)?;
+    let role_name = request
+        .role_arn
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .ok_or(Error::InvalidAction)?;
+    build_intent(
+        "iam.role.grant",
+        "aws-iam-role-grant",
+        context,
+        serde_json::json!({
+            "provider":"aws", "type":"iam_role", "id":role_name,
+            "role_arn":request.role_arn, "environment":environment
+        }),
+        serde_json::json!({
+            "principal_arn":request.principal_arn,
+            "permissions":request.permissions,
+            "resource_arns":request.resource_arns,
+            "request_digest":normalized.request_digest,
+            "target_state_digest":normalized.target_state_digest
+        }),
     )
 }
 
@@ -803,7 +985,7 @@ mod tests {
     fn manifest(level: AssuranceLevel, capabilities: Capabilities) -> AdapterManifest {
         AdapterManifest {
             schema_version: "1.0".into(),
-            adapter_id: "local-postgresql".into(),
+            adapter_id: "gcp-cloud-run".into(),
             adapter_version: "1.0.0".into(),
             audience: "adapter:local".into(),
             assurance_level: level,
@@ -812,8 +994,8 @@ mod tests {
                 schema_version: "1.0".into(),
             }],
             targets: vec![TargetScope {
-                provider: "postgres".into(),
-                resource_type: "database_table".into(),
+                provider: "gcp".into(),
+                resource_type: "cloud_run_service".into(),
                 environment: "staging".into(),
             }],
             capabilities,
@@ -929,6 +1111,111 @@ mod tests {
     }
 
     #[test]
+    fn github_normalizer_derives_actor_and_scope_from_server_context() {
+        let now = DateTime::from_timestamp_millis(1_800_000_000_000).unwrap();
+        let (delegation, task, artifacts, references) = context_values();
+        let context = NormalizationContext {
+            action_id: "action-normalized",
+            tenant_id: "tenant-a",
+            organization_id: "org-a",
+            principal_id: "agent-a",
+            agent_id: Some("agent-runtime"),
+            agent_instance_id: Some("run-a"),
+            idempotency_key: "idem-a",
+            created_at: now,
+            expires_at: now + chrono::Duration::minutes(5),
+            delegation_chain: &delegation,
+            task_refs: &task,
+            artifact_refs: &artifacts,
+            context_refs: &references,
+        };
+        let native = json!({"owner":"acme","repository":"service","pr_number":42,
+            "base_branch":"main","expected_head_commit":"a".repeat(40),"merge_method":"squash"});
+        let action = normalize_github_merge(&native, &context).unwrap();
+        assert_eq!(action["tenant_id"], "tenant-a");
+        assert_eq!(action["principal_id"], "agent-a");
+        assert_eq!(action["resource"]["pr_number"], 42);
+        assert_eq!(action["parameters"]["head_commit"], "a".repeat(40));
+        let forged = json!({"owner":"acme","repository":"service","pr_number":42,
+            "base_branch":"main","expected_head_commit":"a".repeat(40),"merge_method":"squash","tenant_id":"tenant-b"});
+        assert_eq!(
+            normalize_github_merge(&forged, &context).err(),
+            Some(Error::InvalidAction)
+        );
+    }
+
+    #[test]
+    fn cloud_run_normalizer_rejects_invalid_traffic_and_preserves_digest() {
+        let now = DateTime::from_timestamp_millis(1_800_000_000_000).unwrap();
+        let (delegation, task, artifacts, references) = context_values();
+        let context = NormalizationContext {
+            action_id: "action-normalized",
+            tenant_id: "tenant-a",
+            organization_id: "org-a",
+            principal_id: "agent-a",
+            agent_id: Some("agent-runtime"),
+            agent_instance_id: Some("run-a"),
+            idempotency_key: "idem-a",
+            created_at: now,
+            expires_at: now + chrono::Duration::minutes(5),
+            delegation_chain: &delegation,
+            task_refs: &task,
+            artifact_refs: &artifacts,
+            context_refs: &references,
+        };
+        let native = json!({"project":"project-a","region":"us-central1","service":"api",
+            "environment":"staging","revision":"api-00042","image_digest":format!("sha256:{}", "e".repeat(64)),
+            "traffic":[{"revision":"api-00042","percent":100}]});
+        let preconditions = CloudRunPreconditions {
+            current_image: format!(
+                "us-docker.pkg.dev/project-a/app/api@sha256:{}",
+                "f".repeat(64)
+            ),
+            generation: "42".into(),
+            etag: "etag-42".into(),
+            serving_revision: "api-00041".into(),
+        };
+        let action = normalize_cloud_run_promote(&native, &preconditions, &context).unwrap();
+        assert_eq!(action["action_type"], "deploy.promote");
+        let rollback = normalize_cloud_run_rollback(&native, &preconditions, &context).unwrap();
+        assert_eq!(rollback["action_type"], "deploy.rollback");
+        assert_eq!(rollback["parameters"], action["parameters"]);
+        assert_eq!(rollback["tenant_id"], "tenant-a");
+        assert_ne!(veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&rollback).unwrap()),
+                   veraxiv_crypto::raw_digest(&veraxiv_crypto::canonicalize_value(&action).unwrap()));
+        assert_eq!(veraxiv_action_domains::delegation_resource_id("deploy.rollback", &rollback["resource"]).unwrap(),
+                   veraxiv_action_domains::delegation_resource_id("deploy.promote", &action["resource"]).unwrap());
+
+        assert_eq!(action["resource"]["provider"], "gcp");
+        assert_eq!(action["parameters"]["image_digest"], native["image_digest"]);
+        assert_eq!(
+            action["parameters"]["expected_current_image"],
+            preconditions.current_image
+        );
+        assert_eq!(
+            action["parameters"]["expected_generation"],
+            preconditions.generation
+        );
+        assert_eq!(action["parameters"]["expected_etag"], preconditions.etag);
+        assert_eq!(
+            action["parameters"]["expected_serving_revision"],
+            preconditions.serving_revision
+        );
+        let mut bad = native;
+        bad["traffic"][0]["percent"] = json!(101);
+        assert_eq!(
+            normalize_cloud_run_promote(&bad, &preconditions, &context).err(),
+            Some(Error::InvalidAction)
+        );
+        let mut forged = preconditions;
+        forged.current_image = "api:latest".into();
+        assert_eq!(
+            normalize_cloud_run_promote(&json!({"project":"project-a","region":"us-central1","service":"api","environment":"staging","revision":"api-00042","image_digest":format!("sha256:{}", "e".repeat(64)),"traffic":[{"revision":"api-00042","percent":100}]}), &forged, &context).err(),
+            Some(Error::InvalidAction)
+        );
+    }
+
+    #[test]
     fn postgres_action_binds_request_predicate_and_pre_observed_target_without_raw_sql() {
         let now = DateTime::from_timestamp_millis(1_800_000_000_000).unwrap();
         let (delegation, task, artifacts, references) = context_values();
@@ -975,6 +1262,59 @@ mod tests {
                 .contains("tenant-secret")
         );
         assert!(veraxiv_contracts::validate("action-intent", &action).is_ok());
+    }
+
+    #[test]
+    fn iam_action_binds_preobserved_role_state_and_server_identity() {
+        let now = DateTime::from_timestamp_millis(1_800_000_000_000).unwrap();
+        let (delegation, task, artifacts, references) = context_values();
+        let context = NormalizationContext {
+            action_id: "iam-grant-action",
+            tenant_id: "tenant-a",
+            organization_id: "org-a",
+            principal_id: "agent-a",
+            agent_id: Some("agent-runtime"),
+            agent_instance_id: Some("run-a"),
+            idempotency_key: "idem-iam",
+            created_at: now,
+            expires_at: now + chrono::Duration::minutes(5),
+            delegation_chain: &delegation,
+            task_refs: &task,
+            artifact_refs: &artifacts,
+            context_refs: &references,
+        };
+        let target_state = format!("sha256:{}", "f".repeat(64));
+        let native = json!({
+            "principal_arn":"arn:aws:iam::123456789012:user/agent",
+            "role_arn":"arn:aws:iam::123456789012:role/platform/deployer",
+            "permissions":["cloudrun:UpdateService"],
+            "resource_arns":["arn:aws:cloudrun:us-central1:123456789012:service/prod"]
+        });
+        let action =
+            normalize_iam_role_grant(&native, "production", &target_state, &context).unwrap();
+        assert_eq!(action["action_type"], "iam.role.grant");
+        assert_eq!(action["tenant_id"], "tenant-a");
+        assert_eq!(action["principal_id"], "agent-a");
+        assert_eq!(action["resource"]["id"], "deployer");
+        assert_eq!(action["parameters"]["target_state_digest"], target_state);
+        assert_eq!(
+            action["parameters"]["request_digest"]
+                .as_str()
+                .unwrap()
+                .len(),
+            71
+        );
+        assert!(veraxiv_contracts::validate("action-intent", &action).is_ok());
+        assert_eq!(
+            normalize_iam_role_grant(&native, "production", "unchecked", &context).err(),
+            Some(Error::InvalidAction)
+        );
+        let mut forged = native;
+        forged["tenant_id"] = json!("tenant-b");
+        assert_eq!(
+            normalize_iam_role_grant(&forged, "production", &target_state, &context).err(),
+            Some(Error::InvalidAction)
+        );
     }
 
     fn signed_authorization() -> (Value, Vec<u8>, TrustedKey, DateTime<Utc>) {
@@ -1205,3 +1545,5 @@ mod tests {
         assert_eq!(*invalid_calls.lock().unwrap(), ["before"]);
     }
 }
+
+pub mod generic;

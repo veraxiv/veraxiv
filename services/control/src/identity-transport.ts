@@ -17,13 +17,14 @@ export function queryProvisioning(socketPath:string,frame:Buffer):Promise<Buffer
 }
 export function queryFleetPolicyContext(socketPath:string,frame:Buffer):Promise<Buffer>{return queryNative("FLEET_POLICY",socketPath,frame,8192,12000);}
 export function queryFleetInstallation(socketPath:string,frame:Buffer):Promise<Buffer>{return queryNative("FLEET_INSTALLATION",socketPath,frame,8192,12000);}
+export function queryHumanGrant(socketPath:string,frame:Buffer):Promise<Buffer>{return queryNative("HUMAN_GRANT",socketPath,frame,1048576,17000);}
 
 /** Same peer boundary for existing closed gateway operations; never retries. */
 export function queryGateway(socketPath: string, frame: Buffer, seconds: 30 | 120): Promise<Buffer> {
   return queryNative("GATEWAY", socketPath, frame, 1_048_576, (seconds+2)*1000, [String(seconds)]);
 }
 
-function queryNative(service: "IDENTITY" | "GATEWAY" | "REGISTRY" | "PROVISIONING" | "FLEET_POLICY" | "FLEET_INSTALLATION", socketPath: string, frame: Buffer, limit: number, timeoutMs: number, extra: string[] = []): Promise<Buffer> {
+function queryNative(service: "IDENTITY" | "GATEWAY" | "REGISTRY" | "PROVISIONING" | "FLEET_POLICY" | "FLEET_INSTALLATION" | "HUMAN_GRANT", socketPath: string, frame: Buffer, limit: number, timeoutMs: number, extra: string[] = []): Promise<Buffer> {
   const binary = process.env[`VERAXIV_${service}_QUERY_BIN`];
   const owner = process.env[`VERAXIV_${service}_PEER_UID`];
   const group = process.env[`VERAXIV_${service}_SOCKET_GID`];

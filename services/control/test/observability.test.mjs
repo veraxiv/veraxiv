@@ -29,7 +29,8 @@ test('operational metrics keep labels bounded and omit action, principal, and re
   const result = await service.observability(tenantA);
   assert.equal(result.actionCount, 1200);
   assert.equal(result.incidentCount, 0);
-  assert.deepEqual(Object.keys(result.decisions), ['ALLOW', 'DENY', 'REQUIRE_APPROVAL', 'REQUIRE_VERIFICATION', 'DEFER', 'ERROR_FAIL_CLOSED']);
+  assert.deepEqual(Object.keys(result.decisions), ['EVALUATING', 'ALLOW', 'DENY', 'REQUIRE_APPROVAL', 'REQUIRE_VERIFICATION', 'DEFER', 'ERROR_FAIL_CLOSED']);
+  assert.equal(result.decisions.EVALUATING, 0, 'these fixtures contain only completed decisions; the bounded pending label stays zero');
   assert.equal(Object.values(result.decisions).reduce((sum, value) => sum + value, 0), 1200);
   assert.equal(Object.values(result.executions).reduce((sum, value) => sum + value, 0), 1200);
   assert.equal(Object.values(result.reconciliations).reduce((sum, value) => sum + value, 0), 1200);

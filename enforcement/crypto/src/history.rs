@@ -2,6 +2,25 @@
 use crate::{Algorithm, DateTime, Error, Result, TrustedKey, Utc};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
+/// Reject removal, revival, key-id reuse and deadline extension across complete
+/// histories. This validates a chain; it does not establish who installed it.
+pub fn require_monotonic_history(old:&[TrustedKey],new:&[TrustedKey])->Result<()> {
+    fn not_extended(old:Option<DateTime<Utc>>,new:Option<DateTime<Utc>>)->bool {
+        match (old,new) {(None,_)=>true,(Some(a),Some(b))=>b<=a,(Some(_),None)=>false}
+    }
+    for (index,key) in new.iter().enumerate() {
+        if key.algorithm==Algorithm::P256 && (key.public_key.len()!=65 || key.public_key.first()!=Some(&4)) {return Err(Error::Trust);}
+        if new[..index].iter().any(|other|other.algorithm==key.algorithm && other.public_key==key.public_key
+            && (other.tenant_id!=key.tenant_id || other.issuer!=key.issuer || other.kind!=key.kind || other.key_id!=key.key_id)) {return Err(Error::Trust);}
+    }
+    for previous in old {
+        let current=new.iter().find(|key|key.tenant_id==previous.tenant_id && key.issuer==previous.issuer && key.kind==previous.kind && key.key_id==previous.key_id).ok_or(Error::Trust)?;
+        if current.algorithm!=previous.algorithm || current.public_key!=previous.public_key || current.not_before!=previous.not_before || current.not_after>previous.not_after
+            || !not_extended(previous.retired_at,current.retired_at) || !not_extended(previous.invalid_from,current.invalid_from)
+            || (previous.entire_history_invalid && !current.entire_history_invalid) {return Err(Error::Trust);}
+    }
+    Ok(())
+}
 pub fn trusted_history(
     raw: &[u8],
     tenant: &str,
@@ -9,7 +28,22 @@ pub fn trusted_history(
     p256_enabled: bool,
 ) -> Result<Vec<TrustedKey>> {
     let history = crate::parse(raw)?;
-    veraxiv_contracts::validate("key-history", &history).map_err(|_| Error::Schema)?;
+    veraxiv_contracts::validate(
+        if purpose=="docker-cleanup-handoff" {"docker-cleanup-handoff-key-history"}
+        else if purpose=="mcp-stdio-server-manifest" {"mcp-stdio-manifest-key-history"}
+        else if purpose=="mcp-remote-server-manifest" {"mcp-remote-manifest-key-history"}
+        else if purpose=="mcp-operator-server-identity" {"mcp-operator-server-identity-key-history"}
+        else if purpose=="mcp-stdio-handoff" {"mcp-stdio-handoff-key-history"}
+        else if purpose=="operation-observation" {"workspace-observer-key-history"}
+        else if purpose == "workspace-run-handoff" { "workspace-handoff-key-history" }
+        else if purpose == "budget-configuration-change" {
+            "generic-budget-key-history"
+        } else {
+            "key-history"
+        },
+        &history,
+    )
+    .map_err(|_| Error::Schema)?;
     if history["tenant_id"] != tenant || history["purpose"] != purpose {
         return Err(Error::Trust);
     }

@@ -257,13 +257,14 @@ impl PostgresAdapter {
         let compiled = compile_postgres_sql(raw_sql, database, environment, target_state_digest)
             .map_err(|_| Error::InvalidAction)?;
         compare_action(action, &compiled, schema, table)?;
-        self.execute_compiled(action, &compiled)
+        self.execute_compiled(action, &compiled, expires_at)
     }
 
     fn execute_compiled(
         &mut self,
         action: &Value,
         compiled: &CompiledPostgresRequest,
+        expires_at: DateTime<Utc>,
     ) -> Result<MutationResult> {
         let database = action["resource"]["database"]
             .as_str()
@@ -271,6 +272,7 @@ impl PostgresAdapter {
         let expected_state = action["parameters"]["target_state_digest"]
             .as_str()
             .ok_or(Error::InvalidAction)?;
+        require_unexpired(expires_at)?;
         let mut transaction = self
             .client
             .build_transaction()
@@ -279,27 +281,36 @@ impl PostgresAdapter {
             .map_err(|_| Error::Database)?;
         let table_sql = quote_table(&compiled.table)?;
         let lock_sql = format!("LOCK TABLE {table_sql} IN ACCESS EXCLUSIVE MODE");
+        transaction_budget(&mut transaction,expires_at)?;
         transaction
             .batch_execute(&lock_sql)
-            .map_err(|_| Error::Database)?;
+            .map_err(deadline_database_error)?;
+        transaction_budget(&mut transaction,expires_at)?;
         let before = snapshot_digest(&mut transaction, database, compiled, false)?;
         if before != expected_state {
             return Err(Error::PreconditionChanged);
         }
+        transaction_budget(&mut transaction,expires_at)?;
         let rows_affected = transaction
             .execute(&compiled.command, &[])
-            .map_err(|_| Error::Database)?;
+            .map_err(deadline_database_error)?;
+        transaction_budget(&mut transaction,expires_at)?;
         let after = desired_state_digest(compiled);
         let observed_after = snapshot_digest(&mut transaction, database, compiled, true)?;
         if observed_after != after {
             return Err(Error::PostconditionFailed);
         }
-        transaction.commit().map_err(|_| Error::Database)?;
+        transaction_budget(&mut transaction,expires_at)?;
+        transaction.commit().map_err(deadline_database_error)?;
+        let commit_response_late=Utc::now()>=expires_at;
 
         // Re-read after commit: a concurrent replacement/write immediately after commit is
         // surfaced as drift rather than represented as a verified target result.
-        let committed_state = snapshot_digest(&mut self.client, database, compiled, true)?;
-        let status = if committed_state == after {
+        let mut observation=self.client.build_transaction().read_only(true).start().map_err(|_|Error::Database)?;
+        observation.batch_execute("SET LOCAL statement_timeout='3s'; SET LOCAL lock_timeout='1s'").map_err(|_|Error::Database)?;
+        let committed_state = snapshot_digest(&mut observation, database, compiled, true)?;
+        observation.commit().map_err(|_|Error::Database)?;
+        let status = if committed_state == after && !commit_response_late {
             AdapterExecutionStatus::Succeeded
         } else {
             AdapterExecutionStatus::OutcomeUnknown
@@ -330,6 +341,25 @@ impl PostgresAdapter {
         }
         Ok(())
     }
+}
+
+fn require_unexpired(expires_at:DateTime<Utc>)->Result<()> {
+    if Utc::now()>=expires_at {Err(Error::AuthorizationExpired)}else{Ok(())}
+}
+
+// Recompute after every potentially blocking stage. PostgreSQL cancels long
+// locks/statements (including triggers) inside this transaction's remaining
+// authorization window; cancellation rolls the entire mutation back.
+fn transaction_budget(transaction:&mut postgres::Transaction<'_>,expires_at:DateTime<Utc>)->Result<()> {
+    let remaining=expires_at.signed_duration_since(Utc::now()).num_milliseconds();
+    if remaining<=0{return Err(Error::AuthorizationExpired);}
+    let setting=format!("{}ms",remaining.min(i32::MAX as i64));
+    transaction.query_one("SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)",&[&setting]).map_err(deadline_database_error)?;
+    require_unexpired(expires_at)
+}
+
+fn deadline_database_error(error:postgres::Error)->Error {
+    if error.code().is_some_and(|code|matches!(code.code(),"57014"|"55P03")){Error::AuthorizationExpired}else{Error::Database}
 }
 
 fn compare_action(
@@ -489,7 +519,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use veraxiv_adapter_sdk::{
-        AdapterRegistry, AuthorizationExpectation, NormalizationContext,
+        AdapterRegistry, AuthorizationExpectation, NormalizationContext, ManagedAdapter,
         VerifiedExecutionAuthorization, normalize_postgres_mutation,
     };
     use veraxiv_crypto::{Algorithm, LocalSecret, LocalSigner, TrustedKey};
@@ -523,6 +553,10 @@ mod tests {
         action: &Value,
         now: DateTime<Utc>,
     ) -> (AuthorizedAction, TrustedKey, DateTime<Utc>) {
+        sign_action_lifetime(action,now,chrono::Duration::seconds(30))
+    }
+
+    fn sign_action_lifetime(action:&Value,now:DateTime<Utc>,lifetime:chrono::Duration) -> (AuthorizedAction,TrustedKey,DateTime<Utc>) {
         let signing_key = SigningKey::from_bytes(&[79; 32]);
         let trust = TrustedKey {
             tenant_id: "tenant-a".into(),
@@ -550,7 +584,7 @@ mod tests {
             "schema_version":"1.0", "kind":"execution-authorization", "tenant_id":"tenant-a",
             "issuer":"veraxiv-gateway", "algorithm":"Ed25519", "key_id":"execution-key",
             "issued_at":now.to_rfc3339_opts(SecondsFormat::Millis, true),
-            "expires_at":(now + chrono::Duration::seconds(30)).to_rfc3339_opts(SecondsFormat::Millis, true),
+            "expires_at":(now + lifetime).to_rfc3339_opts(SecondsFormat::Millis, true),
             "authorization_id":"auth-s18", "nonce":"A".repeat(43), "allowed_uses":1,
             "action_id":action["action_id"], "action_digest":action_digest,
             "allowed_target_digest":veraxiv_crypto::raw_digest(&target),
@@ -646,6 +680,111 @@ mod tests {
             .map(|row| row.get(0))
             .collect();
         assert_eq!(remaining, ["tenant-b"]);
+    }
+
+    fn observed_fixture(id: &str) -> (ManagedPostgresAdapter, AuthorizedAction, Client) {
+        let mut adapter = adapter();
+        adapter.client.batch_execute("DROP SCHEMA IF EXISTS app CASCADE; CREATE SCHEMA app; CREATE TABLE app.sessions(tenant_id text NOT NULL, token text NOT NULL); INSERT INTO app.sessions VALUES ('tenant-a','one'),('tenant-b','keep');").unwrap();
+        let sql="DELETE FROM app.sessions WHERE tenant_id = 'tenant-a'";
+        let action=create_action(&mut adapter,id,sql);
+        let (authorized,_,_)=sign_action(&action);
+        let payloads=Arc::new(Payloads(HashMap::from([(id.to_owned(),sql.as_bytes().to_vec())])));
+        let managed=ManagedPostgresAdapter::new(adapter,"veraxiv_s18_test".into(),payloads).unwrap();
+        let independent=Client::connect(&std::env::var("S18_POSTGRES_DSN").unwrap(),NoTls).unwrap();
+        (managed,authorized,independent)
+    }
+
+    fn expiring_fixture(id:&str) -> (PostgresAdapter,AuthorizedAction,Payloads,DateTime<Utc>) {
+        let mut adapter=adapter();
+        adapter.client.batch_execute("DROP SCHEMA IF EXISTS app CASCADE; CREATE SCHEMA app; CREATE TABLE app.sessions(tenant_id text NOT NULL, token text NOT NULL); INSERT INTO app.sessions VALUES ('tenant-a','one'),('tenant-b','keep');").unwrap();
+        let sql="DELETE FROM app.sessions WHERE tenant_id = 'tenant-a'";
+        let action=create_action(&mut adapter,id,sql);
+        let now=DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+        let (authorized,_,_)=sign_action_lifetime(&action,now,chrono::Duration::seconds(1));
+        (adapter,authorized,Payloads(HashMap::from([(id.to_owned(),sql.as_bytes().to_vec())])),now+chrono::Duration::seconds(1))
+    }
+
+    #[test]
+    fn expiry_during_payload_resolution_prevents_any_target_mutation() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (mut adapter,authorized,payloads,deadline)=expiring_fixture("payload-expiry");
+        struct Delayed {payloads:Payloads,deadline:DateTime<Utc>}
+        impl MutationPayloadResolver for Delayed {
+            fn resolve(&self,id:&str,digest:&str)->Result<Vec<u8>> {
+                while Utc::now()<=self.deadline{std::thread::sleep(std::time::Duration::from_millis(10));}
+                self.payloads.resolve(id,digest)
+            }
+        }
+        let result=adapter.execute(&authorized,&Delayed{payloads,deadline});
+        assert_eq!(result,Err(Error::AuthorizationExpired));
+        assert_eq!(adapter.client.query_one("SELECT count(*) FROM app.sessions",&[]).unwrap().get::<_,i64>(0),2);
+    }
+
+    #[test]
+    fn lock_wait_cannot_move_target_mutation_past_authorization_expiry() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (mut adapter,authorized,payloads,deadline)=expiring_fixture("lock-expiry");
+        let mut blocker=Client::connect(&std::env::var("S18_POSTGRES_DSN").unwrap(),NoTls).unwrap();
+        blocker.batch_execute("BEGIN;LOCK TABLE app.sessions IN ACCESS EXCLUSIVE MODE").unwrap();
+        let release=std::thread::spawn(move||{while Utc::now()<=deadline+chrono::Duration::milliseconds(50){std::thread::sleep(std::time::Duration::from_millis(10));}blocker.batch_execute("ROLLBACK").unwrap();});
+        let result=adapter.execute(&authorized,&payloads);release.join().unwrap();
+        assert_eq!(result,Err(Error::AuthorizationExpired));
+        assert_eq!(adapter.client.query_one("SELECT count(*) FROM app.sessions",&[]).unwrap().get::<_,i64>(0),2);
+    }
+
+    #[test]
+    fn slow_before_delete_trigger_is_cancelled_and_transaction_rolls_back() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (mut adapter,authorized,payloads,_)=expiring_fixture("before-trigger-expiry");
+        adapter.client.batch_execute("CREATE FUNCTION app.delay_delete() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM pg_sleep(2);RETURN OLD;END$$;CREATE TRIGGER delay_delete BEFORE DELETE ON app.sessions FOR EACH ROW EXECUTE FUNCTION app.delay_delete()").unwrap();
+        assert_eq!(adapter.execute(&authorized,&payloads),Err(Error::AuthorizationExpired));
+        assert_eq!(adapter.client.query_one("SELECT count(*) FROM app.sessions",&[]).unwrap().get::<_,i64>(0),2);
+        assert_eq!(adapter.client.query_one("SHOW statement_timeout",&[]).unwrap().get::<_,String>(0),"0");
+    }
+
+    #[test]
+    fn slow_after_delete_trigger_cannot_commit_a_mutation_after_expiry() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (mut adapter,authorized,payloads,_)=expiring_fixture("after-trigger-expiry");
+        adapter.client.batch_execute("CREATE FUNCTION app.delay_delete() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM pg_sleep(2);RETURN OLD;END$$;CREATE TRIGGER delay_delete AFTER DELETE ON app.sessions FOR EACH ROW EXECUTE FUNCTION app.delay_delete()").unwrap();
+        assert_eq!(adapter.execute(&authorized,&payloads),Err(Error::AuthorizationExpired));
+        assert_eq!(adapter.client.query_one("SELECT count(*) FROM app.sessions",&[]).unwrap().get::<_,i64>(0),2);
+    }
+
+    #[test]
+    fn independent_post_commit_write_is_observed_as_drift_not_verified() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (managed,authorized,mut independent)=observed_fixture("post-commit-drift");
+        let before=managed.observe_before(&authorized).unwrap();
+        assert_eq!(managed.execute(&authorized,None).unwrap().status,AdapterExecutionStatus::Succeeded);
+        independent.execute("INSERT INTO app.sessions VALUES ('tenant-a','external-write')",&[]).unwrap();
+        let after=managed.observe_after(&authorized).unwrap();
+        let result=managed.reconcile(&before,&after).unwrap();
+        assert_eq!(result.status,veraxiv_adapter_sdk::ReconciliationStatus::DriftDetected);
+        assert_ne!(after.desired_state_digest,after.observed_state_digest);
+        assert_eq!(independent.query_one("SELECT count(*) FROM app.sessions WHERE tenant_id='tenant-b'",&[]).unwrap().get::<_,i64>(0),1);
+    }
+
+    #[test]
+    fn target_disappearing_after_execution_cannot_produce_verified_observation() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (managed,authorized,mut independent)=observed_fixture("post-commit-unavailable");
+        managed.observe_before(&authorized).unwrap();
+        assert_eq!(managed.execute(&authorized,None).unwrap().status,AdapterExecutionStatus::Succeeded);
+        independent.batch_execute("DROP TABLE app.sessions").unwrap();
+        assert_eq!(managed.observe_after(&authorized).unwrap_err(),veraxiv_adapter_sdk::Error::InvalidObservation);
+    }
+
+    #[test]
+    fn reconciliation_commits_only_the_approved_predicate_not_unrelated_tenant_rows() {
+        let _guard=DATABASE_TEST_LOCK.lock().unwrap();
+        let (managed,authorized,mut independent)=observed_fixture("predicate-observation");
+        let before=managed.observe_before(&authorized).unwrap();
+        managed.execute(&authorized,None).unwrap();
+        independent.execute("INSERT INTO app.sessions VALUES ('tenant-b','outside-approved-predicate')",&[]).unwrap();
+        let after=managed.observe_after(&authorized).unwrap();
+        assert_eq!(managed.reconcile(&before,&after).unwrap().status,veraxiv_adapter_sdk::ReconciliationStatus::Verified);
+        assert_eq!(independent.query_one("SELECT count(*) FROM app.sessions WHERE tenant_id='tenant-b'",&[]).unwrap().get::<_,i64>(0),2);
     }
 
     #[test]

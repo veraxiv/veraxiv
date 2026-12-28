@@ -26,8 +26,8 @@ fn run() -> Result<(), ()> {
     }
     let mut raw = Vec::new();
     file.take(262145).read_to_end(&mut raw).map_err(|_| ())?;
-    let (keys, p256) =
-        veraxiv_crypto::organization_retirement_witness::parse_trust(&raw, tenant).map_err(|_| ())?;
+    let (keys, p256) = veraxiv_crypto::organization_retirement_witness::parse_trust(&raw, tenant)
+        .map_err(|_| ())?;
     raw.clear();
     std::io::stdin()
         .take(65537)

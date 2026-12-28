@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { spawnSync } from "node:child_process";
+import {GenericPolicyAuthoring} from './generic-policy-authoring.js';
 
-export type Role = "policy_author" | "policy_reviewer" | "policy_publisher" | "policy_operator" | "console_reader" | "incident_responder" | "operational_ingestor" | "privacy_admin" | "identity_admin" | "access_admin";
+export type Role = "policy_author" | "policy_reviewer" | "policy_publisher" | "policy_operator" | "console_reader" | "incident_responder" | "operational_ingestor" | "privacy_admin" | "identity_admin" | "access_admin" | "billing_admin";
 /** Must be constructed by the host's verified authentication middleware, not from request JSON. */
 export type TrustedControlContext = Readonly<{
   tenantId: string;
@@ -17,7 +18,9 @@ export type HistoricalCase = Readonly<{ id: string; input: unknown; previousOutc
   sourceKind?: "OPERATOR_REFERENCE" | "LEGACY_UNSPECIFIED"; inputDigest?: string; registeredBy?: string; registeredAt?: string }>;
 export type TestEvidence = Readonly<{ digest: string; passed: boolean; findings: readonly string[] }>;
 export type SimulationChange = Readonly<{ caseId: string; previousOutcome: string; nextOutcome: string }>;
-export type SimulationEvidence = Readonly<{ digest: string; changes: readonly SimulationChange[]; caseCount: number }>;
+export type SimulationEvidence = Readonly<{ digest: string; changes: readonly SimulationChange[]; caseCount: number; sourceKind?:"AGENT_AUTHORED"; draftDigest?:string }>;
+export type AuthoredScenario = Readonly<{id:string;input:Readonly<Record<string,unknown>>;expected:string}>;
+export type ConfigurationDraft = Readonly<{credentialId:string;idempotencyKey:string;requestDigest:string;targetRef:string;scenarios:readonly AuthoredScenario[]}>;
 export type SignedEnvelope = Readonly<{ bytes: Uint8Array; digest: string; envelopeDigest?: string }>;
 export type PolicyRequirements = Readonly<{ required_facts: readonly string[]; required_signals: readonly Readonly<{ id: string; digest: string }>[]; required_approvals: readonly string[] }>;
 export function policyRequirements(input: unknown = {required_facts:[],required_signals:[],required_approvals:[]}): PolicyRequirements {
@@ -99,6 +102,7 @@ export class RustLocalPolicySigner implements PolicySigner {
   }
 }
 export interface PolicyStore {
+  createConfigurationDraft?(record:PolicyRecord,audit:PolicyAuditMutation,configuration:ConfigurationDraft):Promise<PolicyRecord>;
   get(tenantId: string, id: string): Promise<PolicyRecord | undefined>;
   list(tenantId: string, limit?: number): Promise<readonly PolicyRecord[]>;
   active(tenantId: string): Promise<PolicyRecord | undefined>;
@@ -112,6 +116,7 @@ export interface PolicyStore {
 
 export type PolicyStage = "DRAFT" | "TESTED" | "SIMULATED" | "REVIEWED" | "PUBLISHED" | "CANARY" | "ACTIVE";
 export type PolicyRecord = {
+  readonly genericPolicy?: Readonly<Record<string,unknown>>;
   readonly requirements?: PolicyRequirements;
   readonly id: string;
   readonly tenantId: string;
@@ -158,7 +163,7 @@ function canonicalJson(value: unknown): string {
   throw err("POLICY_DIGEST_INPUT_INVALID");
 }
 const policyBundleDigest = (payload: Readonly<Record<string, unknown>>) =>
-  digestBytes(Buffer.concat([Buffer.from("veraxiv:policy-bundle:v1\0"), Buffer.from(canonicalJson(payload), "utf8")]));
+  digestBytes(Buffer.concat([Buffer.from(payload.schema_version==='2.0'?"veraxiv:policy-bundle:v2\0":"veraxiv:policy-bundle:v1\0"), Buffer.from(canonicalJson(payload), "utf8")]));
 function policyPayloadFromEnvelope(bytes: Uint8Array): Readonly<Record<string, unknown>> | undefined {
   try {
     const envelope = JSON.parse(Buffer.from(bytes).toString("utf8")) as Record<string, unknown>;
@@ -205,6 +210,7 @@ export class InMemoryPolicyStore implements PolicyStore {
   }
   #put(record: PolicyRecord) {
     const prior = this.#records.get(record.id);
+    if(prior&&JSON.stringify(prior.genericPolicy)!==JSON.stringify(record.genericPolicy))throw err('GENERIC_POLICY_IMMUTABLE');
     if (prior && JSON.stringify(policyRequirements(prior.requirements)) !== JSON.stringify(policyRequirements(record.requirements))) throw err("POLICY_REQUIREMENTS_IMMUTABLE");
     if (prior?.bundle) {
       const immutable = ["tenantId", "ownerId", "version", "files", "bundleId", "engineVersion", "testEvidence", "simulation", "reviewerId", "reviewDigest", "bundlePayload", "activationGeneration"] as const;
@@ -282,7 +288,20 @@ function freezeFiles(files: readonly PolicyFile[]): readonly PolicyFile[] {
 }
 
 export class PolicyLifecycle {
-  constructor(private readonly store: PolicyStore, private readonly compiler: PolicyCompiler, private readonly signer?: PolicySigner) {}
+  constructor(private readonly store: PolicyStore, private readonly compiler: PolicyCompiler, private readonly signer?: PolicySigner,
+    private readonly genericAuthoring?:GenericPolicyAuthoring) {}
+
+  async createGenericDraft(actor:TrustedControlContext,policy:unknown,bundleId:string,cases:unknown,configuration?:ConfigurationDraft){
+    requireRole(actor,'policy_author');if(!this.genericAuthoring||!safeId.test(bundleId))throw err('GENERIC_POLICY_UNAVAILABLE');
+    const compiled=this.genericAuthoring.compile(policy),scenarios=this.genericAuthoring.scenarios(compiled.policy,cases);
+    const previous=(await this.store.list(actor.tenantId)).filter(r=>r.bundleId===bundleId);
+    const record:PolicyRecord=Object.freeze({id:randomUUID(),tenantId:actor.tenantId,ownerId:actor.principalId,
+      version:previous.reduce((n,r)=>Math.max(n,r.version),0)+1,files:freezeFiles(compiled.files),bundleId,engineVersion:'1.12.2',stage:'DRAFT',
+      requirements:policyRequirements(compiled.requirements),genericPolicy:Object.freeze(structuredClone(compiled.policy))});
+    if(configuration){if(!this.store.createConfigurationDraft)throw err('CONFIGURATION_DRAFT_UNAVAILABLE');
+      return this.store.createConfigurationDraft(record,this.audit(actor,'CREATE_DRAFT',null),{...configuration,scenarios});}
+    await this.store.put(record,this.audit(actor,'CREATE_DRAFT',null));return record;
+  }
 
   async list(actor: TrustedControlContext) {
     requireRole(actor, "console_reader");
@@ -292,7 +311,8 @@ export class PolicyLifecycle {
     if (!["policy_author", "policy_reviewer", "policy_publisher"].some((role) => actor.roles.has(role as Role))) throw err("FORBIDDEN");
     const record = await requireRecord(this.store, id, actor);
     return Object.freeze({ id: record.id, version: record.version, owner_principal_id: record.ownerId,
-      reviewer_principal_id: record.reviewerId ?? null, files: record.files, requirements: policyRequirements(record.requirements) });
+      reviewer_principal_id: record.reviewerId ?? null, files: record.files, requirements: policyRequirements(record.requirements),
+      ...(record.genericPolicy?{schema_version:'2.0',policy:record.genericPolicy}:{}) });
   }
 
   private audit(actor: TrustedControlContext, operation: PolicyAuditMutation["operation"], previousStage: PolicyStage | null): PolicyAuditMutation {
@@ -310,6 +330,37 @@ export class PolicyLifecycle {
     });
     await this.store.put(record, this.audit(actor, "CREATE_DRAFT", null));
     return record;
+  }
+
+  /** Author-only intake; the store commits the immutable request and draft atomically. */
+  async createConfigurationDraft(actor:TrustedControlContext,files:readonly PolicyFile[],bundleId:string,requirements:unknown,configuration:ConfigurationDraft){
+    requireRole(actor,"policy_author");
+    if(!safeId.test(bundleId)||!this.store.createConfigurationDraft)throw err("CONFIGURATION_DRAFT_UNAVAILABLE");
+    const record:PolicyRecord=Object.freeze({id:randomUUID(),tenantId:actor.tenantId,ownerId:actor.principalId,
+      version:1,files:freezeFiles(files),bundleId,engineVersion:"1.12.2",stage:"DRAFT",requirements:policyRequirements(requirements)});
+    return this.store.createConfigurationDraft(record,this.audit(actor,"CREATE_DRAFT",null),configuration);
+  }
+
+  /** Scenarios come from immutable authenticated configuration storage, never an HTTP result claim. */
+  async exerciseConfiguration(actor:TrustedControlContext,id:string,cases:readonly AuthoredScenario[],draftDigest:string,assertCurrent?:()=>Promise<void>){
+    requireRole(actor,"policy_author");
+    const record=await requireRecord(this.store,id,actor);
+    if(record.ownerId!==actor.principalId)throw err("FORBIDDEN");
+    if(record.stage==="SIMULATED"&&record.simulation?.draftDigest===draftDigest)return record;
+    if(!["DRAFT","TESTED"].includes(record.stage))throw err("INVALID_TRANSITION");
+    const changes:SimulationChange[]=[];
+    for(const sample of cases){const next=await this.compiler.evaluate(record.files,sample.input);
+      if(next!==sample.expected)throw err("CONFIGURATION_SCENARIO_FAILED");
+      changes.push(Object.freeze({caseId:sample.id,previousOutcome:sample.expected,nextOutcome:next}));}
+    await assertCurrent?.();const tested=await this.test(actor,id);
+    const simulation:SimulationEvidence=Object.freeze({digest:digestObject({draftDigest,caseCount:cases.length,changes}),
+      caseCount:cases.length,changes:Object.freeze(changes),sourceKind:"AGENT_AUTHORED",draftDigest});
+    const next=transition(tested,"SIMULATED",{simulation});
+    await assertCurrent?.();await this.store.put(next,this.audit(actor,"SIMULATE_POLICY","TESTED"));return next;
+  }
+  async configurationRecord(actor:TrustedControlContext,id:string){
+    requireRole(actor,'policy_author');const record=await requireRecord(this.store,id,actor);
+    if(record.ownerId!==actor.principalId)throw err('FORBIDDEN');return record;
   }
 
   async referenceCases(actor: TrustedControlContext) {
@@ -371,7 +422,7 @@ export class PolicyLifecycle {
     const record = await requireRecord(this.store, id, actor);
     if (record.stage !== "SIMULATED" || actor.principalId === record.ownerId) throw err("INDEPENDENT_REVIEW_REQUIRED");
     if (disposition !== "APPROVE") throw err("POLICY_REJECTED");
-    const reviewDigest = digestObject({ policyId: record.id, version: record.version, test: record.testEvidence?.digest, simulation: record.simulation?.digest, requirements: policyRequirements(record.requirements), reviewer: actor.principalId });
+    const reviewDigest = digestObject({ policyId: record.id, version: record.version, test: record.testEvidence?.digest, simulation: record.simulation?.digest, requirements: policyRequirements(record.requirements), ...(record.genericPolicy?{genericPolicy:record.genericPolicy}:{}), reviewer: actor.principalId });
     const next = transition(record, "REVIEWED", { reviewerId: actor.principalId, reviewDigest });
     await this.store.put(next, this.audit(actor, "REVIEW_POLICY", record.stage));
     return next;
@@ -388,12 +439,18 @@ export class PolicyLifecycle {
     if (Object.keys(metadata.budgets).length !== budgetNames.length || budgetNames.some((name) => !Number.isSafeInteger(metadata.budgets[name]) || metadata.budgets[name]! < (name === "allowed_clock_skew_ms" ? 0 : 1))) throw err("INVALID_POLICY_BUDGETS");
     const previousGeneration = await this.store.generation(actor.tenantId);
     const generation = previousGeneration + 1;
+    if(record.genericPolicy){
+      if(!this.genericAuthoring)throw err('GENERIC_POLICY_UNAVAILABLE');
+      const compiled=this.genericAuthoring.compile(record.genericPolicy);
+      if(!referenceCaseBytes(compiled.files).equals(referenceCaseBytes(record.files))||!referenceCaseBytes(compiled.requirements).equals(referenceCaseBytes(record.requirements)))throw err('GENERIC_POLICY_CHANGED');
+    }
     const files = record.files.map((file) => ({ path: file.path, content_digest: digestBytes(Buffer.from(file.source, "utf8")) }));
     const payload = Object.freeze({
-      schema_version: "1.0", tenant_id: record.tenantId, kind: "policy-bundle", issuer: metadata.issuer,
+      schema_version: record.genericPolicy?"2.0":"1.0", tenant_id: record.tenantId, kind: "policy-bundle", issuer: metadata.issuer,
       algorithm: metadata.algorithm, key_id: metadata.bundleKeyId, issued_at: metadata.now,
       bundle_id: record.bundleId, bundle_version: record.version, engine: "OPA", engine_version: record.engineVersion,
-      language_version: "v1", schema_versions: ["1.0"], rules: files, ...policyRequirements(record.requirements), budgets: metadata.budgets,
+      language_version: "v1", schema_versions: [record.genericPolicy?"2.0":"1.0"], rules: files, ...policyRequirements(record.requirements), budgets: metadata.budgets,
+      ...(record.genericPolicy?{policy:record.genericPolicy}:{}),
     });
     const signedBundle = await this.signer.sign("policy-bundle", payload);
     if (digestBytes(signedBundle.bytes) !== signedBundle.digest) throw err("SIGNER_DIGEST_MISMATCH");

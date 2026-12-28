@@ -32,6 +32,23 @@ struct Configuration {
     admin_socket: String,
     runtime_dsn: String,
     admin_dsn: String,
+    /// Private operation profile for workload authentication and its audited reads.
+    #[serde(default)]
+    workload_continuity_profile_path: Option<String>,
+    #[serde(default)]
+    console_access_continuity: Option<ConsoleAccessContinuity>,
+    #[serde(default)]
+    identity_admin_continuity: Option<ConsoleAccessContinuity>,
+    #[serde(default)]
+    runtime_configuration_continuity: Option<ConsoleAccessContinuity>,
+    #[serde(default)]
+    profile_continuity: Option<ConsoleAccessContinuity>,
+    #[serde(default)]
+    profile_worker_only: bool,
+    #[serde(default)]
+    runtime_configuration_writer_only: bool,
+    #[serde(default)]
+    channel_reviewer_writer_only: bool,
     profile_id: String,
     profile: ProfileConfiguration,
     jwks_path: String,
@@ -69,7 +86,18 @@ struct Configuration {
     fleet_installation: Vec<veraxiv_identity::fleet_installation::Profile>,
     #[serde(default)]
     organization_retirement: Vec<RetirementWitnessEntry>,
-
+    #[serde(default)]
+    billing_accounts: Vec<BillingAccountWitnessEntry>,
+    #[serde(default)]
+    billing_portals: Vec<BillingPortalWitnessEntry>,
+    #[serde(default)]
+    billing_checkouts: Vec<BillingCheckoutWitnessEntry>,
+    #[serde(default)]
+    billing_checkout_reads: Vec<BillingCheckoutReadWitnessEntry>,
+    #[serde(default)]
+    billing_checkout_bindings: Vec<CheckoutBindingConfiguration>,
+    #[serde(default)]
+    billing_checkout_resolutions: Vec<CheckoutResolutionConfiguration>,
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -303,10 +331,344 @@ fn runtime_witness_signer(config:&RuntimeWitnessEntry,key:veraxiv_crypto::Truste
     let signer=veraxiv_crypto::runtime_configuration_witness::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
     signer.map_err(|_|Error::Configuration)
 }
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingAccountWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingAccountWitnessEntry {
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_account_signer(config:&BillingAccountWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_account_binding::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_account_binding::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_account_binding::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_account_binding::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingCheckoutWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingCheckoutWitnessEntry {
+    fn custody_path(&self)->&str{self.managed_signer_profile_path.as_deref().unwrap_or(&self.secret_path)}
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_checkout_signer(config:&BillingCheckoutWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_checkout_authorization::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_checkout_authorization::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_checkout_authorization::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_checkout_authorization::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingCheckoutResolutionWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingCheckoutResolutionWitnessEntry {
+    fn custody_path(&self)->&str{self.managed_signer_profile_path.as_deref().unwrap_or(&self.secret_path)}
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_checkout_resolution_signer(config:&BillingCheckoutResolutionWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_checkout_resolution_witness::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_checkout_resolution_witness::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_checkout_resolution_witness::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_checkout_resolution_witness::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingCheckoutBindingWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingCheckoutBindingWitnessEntry {
+    fn custody_path(&self)->&str{self.managed_signer_profile_path.as_deref().unwrap_or(&self.secret_path)}
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_checkout_binding_signer(config:&BillingCheckoutBindingWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_checkout_binding_witness::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_checkout_binding_witness::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_checkout_binding_witness::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_checkout_binding_witness::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingCheckoutReadWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingCheckoutReadWitnessEntry {
+    fn custody_path(&self)->&str{self.managed_signer_profile_path.as_deref().unwrap_or(&self.secret_path)}
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_checkout_read_signer(config:&BillingCheckoutReadWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_checkout_read_authorization::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_checkout_read_authorization::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_checkout_read_authorization::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_checkout_read_authorization::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BillingPortalWitnessEntry {
+    tenant_id:String,profile_catalog_path:String,trust_path:String,issuer:String,key_id:String,
+    #[serde(default)]
+    secret_path:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    managed_signer_profile_path:Option<String>,
+}
+impl BillingPortalWitnessEntry {
+    fn custody_valid(&self)->bool {
+        self.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED"))
+    }
+    fn custody_valid_for(&self,hosted:bool)->bool {
+        match self.managed_signer_profile_path.as_deref() {
+            Some(path)=>cfg!(feature="aws-kms") && self.secret_path.is_empty() && Path::new(path).is_absolute()
+                && path!=self.trust_path && path!=self.profile_catalog_path,
+            None=>Path::new(&self.secret_path).is_absolute() && self.trust_path!=self.secret_path
+                && self.profile_catalog_path!=self.secret_path
+                && !hosted,
+        }
+    }
+}
+fn billing_portal_signer(config:&BillingPortalWitnessEntry,key:veraxiv_crypto::TrustedKey,p256:bool)
+    ->Result<veraxiv_crypto::billing_portal_authorization::WitnessSigner,Error> {
+    if !config.custody_valid() || key.tenant_id!=config.tenant_id || key.issuer!=config.issuer
+        || key.key_id!=config.key_id || key.kind!=veraxiv_crypto::billing_portal_authorization::KIND {return Err(Error::Configuration);}
+    if let Some(path)=config.managed_signer_profile_path.as_deref() {
+        if !p256 || key.algorithm!=veraxiv_crypto::Algorithm::P256 {return Err(Error::Configuration);}
+        #[cfg(feature="aws-kms")]
+        {
+            let backend=veraxiv_local_policy_signer::managed_profile::ManagedProfile::pinned_backend(Path::new(path),&key,chrono::Utc::now()).map_err(|_|Error::Configuration)?;
+            return veraxiv_crypto::billing_portal_authorization::WitnessSigner::from_backend(Box::new(backend),key,p256).map_err(|_|Error::Configuration);
+        }
+        #[cfg(not(feature="aws-kms"))]
+        {let _=path;return Err(Error::Configuration);}
+    }
+    let mut seed=private_file(&config.secret_path,32)?;
+    let signer=veraxiv_crypto::billing_portal_authorization::WitnessSigner::from_secret_bytes(&seed,key,p256);seed.fill(0);
+    signer.map_err(|_|Error::Configuration)
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CheckoutBindingConfiguration {
+    #[serde(flatten)]
+    binding: BillingCheckoutBindingWitnessEntry,
+    observation_trust_path: String,
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CheckoutResolutionConfiguration {
+    #[serde(flatten)]
+    binding: BillingCheckoutResolutionWitnessEntry,
+    observation_trust_path:String,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConsoleAccessContinuity {
+    dsn: String,
+    profile_path: String,
+}
+
 impl Configuration {
     /// Reject invalid server policy before opening storage or exposing sockets.
     /// Request-time checks still enforce the current shared trust deadline.
     fn validate(&self, now: u64) -> Result<(), Error> {
+        if self.workload_continuity_profile_path.as_ref().is_some_and(|path| {
+            !Path::new(path).is_absolute() || self.runtime_dsn.is_empty()
+                || self.profile_worker_only || self.runtime_configuration_writer_only || self.channel_reviewer_writer_only
+        }) {
+            return Err(Error::Configuration);
+        }
+        if let Some(config) = &self.identity_admin_continuity {
+            if config.dsn.is_empty() || !Path::new(&config.profile_path).is_absolute() || self.admin_tenants.is_empty() {
+                return Err(Error::Configuration);
+            }
+        }
+        if let Some(config) = &self.console_access_continuity {
+            if config.dsn.is_empty() || !Path::new(&config.profile_path).is_absolute()
+                || self.human_admin.is_none() || self.console_access.is_empty()
+            {
+                return Err(Error::Configuration);
+            }
+        }
+
+        if let Some(config) = &self.runtime_configuration_continuity {
+            if config.dsn.is_empty() || !Path::new(&config.profile_path).is_absolute()
+                || self.human_admin.is_none() || self.runtime_configuration.is_empty()
+            {
+                return Err(Error::Configuration);
+            }
+        }
+
+        if self.channel_reviewer_writer_only
+            && (self.profile_worker_only || self.runtime_configuration_writer_only
+                || self.identity_admin_continuity.is_none() || self.human_admin.is_none()
+                || self.channel_reviewers.is_empty() || !self.runtime_dsn.is_empty()
+                || !self.admin_dsn.is_empty() || !self.trust_uids.is_empty()
+                || self.profile_continuity.is_some() || self.console_access_continuity.is_some()
+                || self.runtime_configuration_continuity.is_some())
+        {
+            return Err(Error::Configuration);
+        }
+        if self.profile_worker_only
+            && (self.profile_continuity.is_none() || !self.runtime_dsn.is_empty() || !self.admin_dsn.is_empty()
+                || self.console_access_continuity.is_some() || self.runtime_configuration_continuity.is_some()
+                || self.identity_admin_continuity.is_some())
+        {
+            return Err(Error::Configuration);
+        }
+        if self.runtime_configuration_writer_only
+            && (self.profile_worker_only
+                || self.runtime_configuration_continuity.is_none()
+                || self.console_access_continuity.is_some()
+                || self.identity_admin_continuity.is_some()
+                || self.profile_continuity.is_some()
+                || !self.runtime_dsn.is_empty()
+                || !self.admin_dsn.is_empty()
+                || !self.trust_uids.is_empty())
+        {
+            return Err(Error::Configuration);
+        }
+        if let Some(config) = &self.profile_continuity {
+            if config.dsn.is_empty() || config.dsn == self.admin_dsn || config.dsn == self.runtime_dsn
+                || !Path::new(&config.profile_path).is_absolute() || self.trust_uids.is_empty()
+            {
+                return Err(Error::Configuration);
+            }
+        }
         self.profile.policy()?;
         if self.channel_reviewers.len()>100||(!self.channel_reviewers.is_empty()&&self.human_admin.is_none())
             ||self.channel_reviewers.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)
@@ -315,6 +677,33 @@ impl Configuration {
                 ||(!self.development_local&&entry.managed_signer_profile_path.is_none())
                 ||!entry.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED")))
             ||self.channel_reviewers.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.channel_reviewers.len(){return Err(Error::Configuration);}
+        if self.billing_checkout_resolutions.len()>100||self.billing_checkout_resolutions.iter().map(|cfg|&cfg.binding.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_checkout_resolutions.len(){return Err(Error::Configuration);}
+        for cfg in &self.billing_checkout_resolutions {
+            let e=&cfg.binding;let read=self.billing_checkout_reads.iter().find(|r|r.tenant_id==e.tenant_id).ok_or(Error::Configuration)?;
+            if self.human_admin.is_none()||!self.admin_tenants.contains(&e.tenant_id)||e.profile_catalog_path!=read.profile_catalog_path||[&e.trust_path,&cfg.observation_trust_path].iter().any(|p|!Path::new(p).is_absolute())||!e.custody_valid()||e.custody_path()==e.profile_catalog_path||cfg.observation_trust_path==e.trust_path||cfg.observation_trust_path==e.custody_path()||e.trust_path==read.trust_path||e.custody_path()==read.custody_path()||self.billing_checkouts.iter().any(|r|r.tenant_id==e.tenant_id&&(r.custody_path()==e.custody_path()||r.trust_path==e.trust_path))||self.billing_checkout_bindings.iter().any(|r|r.binding.tenant_id==e.tenant_id&&(r.binding.custody_path()==e.custody_path()||r.binding.trust_path==e.trust_path)){return Err(Error::Configuration);}
+        }
+        if self.billing_checkout_bindings.len()>100 || self.billing_checkout_bindings.iter().map(|e|&e.binding.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_checkout_bindings.len() {return Err(Error::Configuration);}
+        for cfg in &self.billing_checkout_bindings {
+            let e=&cfg.binding;
+            let read=self.billing_checkout_reads.iter().find(|r|r.tenant_id==e.tenant_id).ok_or(Error::Configuration)?;
+            if self.human_admin.is_none() || !self.admin_tenants.contains(&e.tenant_id) || !self.console_access.iter().any(|r|r.tenant_id==e.tenant_id) || e.profile_catalog_path!=read.profile_catalog_path
+                || [&e.trust_path,&cfg.observation_trust_path].iter().any(|p|!Path::new(p).is_absolute())
+                || !e.custody_valid() || e.trust_path==read.trust_path || e.custody_path()==read.custody_path() || e.custody_path()==e.profile_catalog_path || cfg.observation_trust_path==e.trust_path || cfg.observation_trust_path==e.custody_path() || cfg.observation_trust_path==read.trust_path
+                || self.billing_checkouts.iter().any(|r|r.tenant_id==e.tenant_id&&(r.custody_path()==e.custody_path()||r.trust_path==e.trust_path)) {return Err(Error::Configuration);}
+        }
+
+        if self.billing_accounts.len()>100||(!self.billing_accounts.is_empty()&&self.human_admin.is_none())
+            ||self.billing_accounts.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)||!Path::new(&entry.profile_catalog_path).is_absolute()||!Path::new(&entry.trust_path).is_absolute()||!entry.custody_valid()||!self.console_access.iter().any(|role|role.tenant_id==entry.tenant_id))
+            ||self.billing_accounts.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_accounts.len(){return Err(Error::Configuration);}
+        if self.billing_checkouts.len()>100||(!self.billing_checkouts.is_empty()&&self.human_admin.is_none())
+            ||self.billing_checkouts.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)||!Path::new(&entry.profile_catalog_path).is_absolute()||!Path::new(&entry.trust_path).is_absolute()||!entry.custody_valid()||!self.console_access.iter().any(|role|role.tenant_id==entry.tenant_id))
+            ||self.billing_checkouts.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_checkouts.len(){return Err(Error::Configuration);}
+        if self.billing_checkout_reads.len()>100||(!self.billing_checkout_reads.is_empty()&&self.human_admin.is_none())
+            ||self.billing_checkout_reads.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)||!Path::new(&entry.profile_catalog_path).is_absolute()||!Path::new(&entry.trust_path).is_absolute()||!entry.custody_valid()||!self.billing_checkouts.iter().any(|creation|creation.tenant_id==entry.tenant_id&&creation.profile_catalog_path==entry.profile_catalog_path&&creation.trust_path!=entry.trust_path&&creation.custody_path()!=entry.custody_path()))
+            ||self.billing_checkout_reads.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_checkout_reads.len(){return Err(Error::Configuration);}
+        if self.billing_portals.len()>100||(!self.billing_portals.is_empty()&&self.human_admin.is_none())
+            ||self.billing_portals.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)||!Path::new(&entry.profile_catalog_path).is_absolute()||!Path::new(&entry.trust_path).is_absolute()||!entry.custody_valid()||(!self.billing_accounts.iter().any(|binding|binding.tenant_id==entry.tenant_id)&&!self.billing_checkout_bindings.iter().any(|cfg|cfg.binding.tenant_id==entry.tenant_id)))
+            ||self.billing_portals.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.billing_portals.len(){return Err(Error::Configuration);}
         if self.organization_retirement.len()>100||(!self.organization_retirement.is_empty()&&self.human_admin.is_none())
             ||self.organization_retirement.iter().any(|entry|!self.admin_tenants.contains(&entry.tenant_id)||!Path::new(&entry.trust_path).is_absolute()||!entry.custody_valid_for(std::env::var("VERAXIV_RUNTIME_MODE").as_deref()==Ok("HOSTED_MANAGED")))
             ||self.organization_retirement.iter().map(|entry|&entry.tenant_id).collect::<std::collections::HashSet<_>>().len()!=self.organization_retirement.len(){return Err(Error::Configuration);}
@@ -458,12 +847,26 @@ fn listener(path: &str, workload_gid: Option<u32>) -> Result<UnixListener, Error
         .map_err(|_| Error::Storage)?;
     Ok(listener)
 }
+// These directory writers still use the legacy connection and cannot retain
+// audit sequence allocations through continuity. Refuse them whenever either
+// continuity writer is configured, until they have their own journal path.
+fn unsupported_directory_writer(operation: &str, continuity_enabled: bool) -> Result<(), Error> {
+    if continuity_enabled && matches!(operation,
+        "bootstrap-console-root" | "create-membership-invitation" |
+        "accept-membership-invitation" | "revoke-membership-invitation" |
+        "propose-console-ownership" | "accept-console-ownership") {
+        return Err(Error::Configuration);
+    }
+    Ok(())
+}
+
 fn process(
     stream: &UnixStream,
     admin: bool,
     c: &Configuration,
     key: [u8; 32],
     request_id: &str,
+    entry: Option<veraxiv_continuity_client::Result<veraxiv_continuity_client::OperationEntry>>,
 ) -> Result<Value, Error> {
     let operator = Operator::from_peer(
         stream,
@@ -496,15 +899,36 @@ fn process(
     let header = std::str::from_utf8(&input[..split]).map_err(|_| Error::Header)?;
     let request = veraxiv_crypto::parse(&input[split + 1..]).map_err(|_| Error::Json)?;
     let operation = request["operation"].as_str().ok_or(Error::Claims)?;
+    if c.profile_worker_only && (!admin || operation != "refresh-trust") {
+        return Err(Error::Forbidden);
+    }
+    if c.runtime_configuration_writer_only && (admin || operation != "configure-runtime") {
+        return Err(Error::Forbidden);
+    }
+    if c.channel_reviewer_writer_only && (admin || operation != "change-channel-reviewer") {
+        return Err(Error::Forbidden);
+    }
+    unsupported_directory_writer(operation,
+        c.console_access_continuity.is_some() || c.runtime_configuration_continuity.is_some())?;
+    let captured_administration = c.identity_admin_continuity.as_ref()
+        .filter(|_| matches!(operation,
+            "enroll" | "revoke" | "bootstrap-organization" | "retire-organization"
+                | "change-channel-reviewer"));
     let role_operation=matches!(operation,"grant-role"|"revoke-role");
     let invitation_operation=matches!(operation,"create-membership-invitation"|"accept-membership-invitation"|"revoke-membership-invitation");
     let ownership_operation=matches!(operation,"propose-console-ownership"|"accept-console-ownership");
     let configuration_operation=operation=="configure-runtime";
     let channel_reviewer_operation=operation=="change-channel-reviewer";
+    let billing_operation=operation=="configure-billing-account";
+    let checkout_resolution_operation=operation=="resolve-billing-checkout";
+    let checkout_binding_operation=operation=="bind-billing-checkout";
+    let checkout_read_operation=operation=="inspect-billing-checkout";
+    let checkout_operation=matches!(operation,"authorize-billing-checkout"|"dispatch-billing-checkout");
+    let portal_operation=matches!(operation,"authorize-billing-portal"|"dispatch-billing-portal");
     let worker_configuration_operation=matches!(operation,"read-runtime-configuration"|"acknowledge-runtime-configuration"|"record-runtime-health");
     let fleet_installation_operation=operation=="record-policy-installation";
     let fleet_context_operation=operation=="fleet-policy-context";
-    if role_operation||configuration_operation||channel_reviewer_operation||invitation_operation||ownership_operation {
+    if role_operation||configuration_operation||channel_reviewer_operation||invitation_operation||ownership_operation||billing_operation||portal_operation||checkout_operation||checkout_read_operation||checkout_binding_operation||checkout_resolution_operation {
         let fields=request.as_object().ok_or(Error::Claims)?;
         if fields.len()!=3 || request["schema_version"]!="1.0" || !fields.contains_key("body")
             || admin || !header.starts_with("Human-Admin: ") { return Err(Error::Forbidden); }
@@ -548,9 +972,41 @@ fn process(
         Operator::from_peer(stream, &human.allowed_uids, &c.admin_tenants, &[])?;
         let token = bearer_assertion(&[header.strip_prefix("Human-Admin: ").ok_or(Error::Header)?])?;
         let trust = private_file(&human.jwks_path, 65_536)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::Clock)?.as_secs();
         let t = request["body"]["tenant_id"].as_str().ok_or(Error::Claims)?;
-        let mut store = IdentityStore::connect(&c.admin_dsn, key, true)?;
+        let continuity = if role_operation {
+            c.console_access_continuity.as_ref().map(|config| (config, false))
+        } else if configuration_operation {
+            c.runtime_configuration_continuity.as_ref().map(|config| (config, true))
+        } else { None };
+        let mut store = match continuity {
+            Some((config, configuration_writer)) => {
+                let profile = private_file(&config.profile_path, 65_536)?;
+                let profile = veraxiv_crypto::parse(&profile).map_err(|_| Error::Configuration)?;
+                let profile: veraxiv_continuity_client::ClientConfiguration =
+                    serde_json::from_value(profile).map_err(|_| Error::Configuration)?;
+                if profile.mutation.tenant_id != t || !c.admin_tenants.iter().any(|tenant| tenant == t) {
+                    return Err(Error::Forbidden);
+                }
+                let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Clock)?;
+                if configuration_writer {
+                    IdentityStore::connect_runtime_configuration_continuity(&config.dsn, key, &profile, entry)?
+                } else {
+                    IdentityStore::connect_console_access_continuity(&config.dsn, key, &profile, entry)?
+                }
+            }
+            None => match captured_administration {
+                Some(config) => {
+                    let profile = load_continuity_profile(&config.profile_path)?;
+                    if profile.mutation.tenant_id != t || !c.admin_tenants.iter().any(|tenant| tenant == t) {
+                        return Err(Error::Forbidden);
+                    }
+                    let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Clock)?;
+                    IdentityStore::connect_administration_continuity(&config.dsn, key, &profile, entry)?
+                }
+                None => IdentityStore::connect(&c.admin_dsn, key, true)?,
+            },
+        };
+        let now = store.current_operation_seconds()?;
         if channel_reviewer_operation {
             let config=c.channel_reviewers.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
             let proof=human.verify_approval_channel_binding(token,&request["body"],&trust,now)?;
@@ -560,6 +1016,96 @@ fn process(
             let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
             let (roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&private_file(&role.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
             return store.change_channel_reviewer(proof,&request["body"],&c.admin_tenants,&signer,&keys,p256,&roles,role_p256);
+        }
+        if checkout_resolution_operation {
+            let cfg=c.billing_checkout_resolutions.iter().find(|cfg|cfg.binding.tenant_id==t).ok_or(Error::Forbidden)?;let entry=&cfg.binding;
+            let read=c.billing_checkout_reads.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let proof=human.verify_billing_checkout_resolution(token,body,&trust,now)?;
+            let profiles=veraxiv_crypto::billing_checkout::profiles(&private_file(&entry.profile_catalog_path,262_144)?,t).map_err(|_|Error::Configuration)?;
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let (roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&private_file(&role.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (observers,observer_p256)=veraxiv_crypto::billing_checkout_observation_witness::parse_trust(&private_file(&cfg.observation_trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (reads,read_p256)=veraxiv_crypto::billing_checkout_read_authorization::parse_trust(&private_file(&read.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (keys,p256)=veraxiv_crypto::billing_checkout_resolution_witness::parse_trust(&private_file(&entry.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_checkout_resolution_signer(entry,key,p256)?;
+            return store.resolve_billing_checkout(proof,body,profiles,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,&observers,observer_p256,&reads,read_p256);
+        }
+        if checkout_binding_operation {
+            let cfg=c.billing_checkout_bindings.iter().find(|cfg|cfg.binding.tenant_id==t).ok_or(Error::Forbidden)?;let entry=&cfg.binding;
+            let read=c.billing_checkout_reads.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let proof=human.verify_billing_checkout_binding(token,body,&trust,now)?;
+            let profiles=veraxiv_crypto::billing_checkout::profiles(&private_file(&entry.profile_catalog_path,262_144)?,t).map_err(|_|Error::Configuration)?;
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let (roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&private_file(&role.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (observers,observer_p256)=veraxiv_crypto::billing_checkout_observation_witness::parse_trust(&private_file(&cfg.observation_trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (reads,read_p256)=veraxiv_crypto::billing_checkout_read_authorization::parse_trust(&private_file(&read.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let (keys,p256)=veraxiv_crypto::billing_checkout_binding_witness::parse_trust(&private_file(&entry.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_checkout_binding_signer(entry,key,p256)?;
+            return store.bind_billing_checkout(proof,body,profiles,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,&observers,observer_p256,&reads,read_p256);
+        }
+        if checkout_read_operation {
+            let entry=c.billing_checkout_reads.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let creation=c.billing_checkouts.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let proof=human.verify_billing_checkout_read(token,body,&trust,now)?;
+            let profiles=veraxiv_crypto::billing_checkout::profiles(&private_file(&entry.profile_catalog_path,262_144)?,t).map_err(|_|Error::Configuration)?;
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let raw=private_file(&role.trust_path,262_144)?;let(roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let raw=private_file(&creation.trust_path,262_144)?;let(creation_keys,creation_p256)=veraxiv_crypto::billing_checkout_authorization::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let raw=private_file(&entry.trust_path,262_144)?;let(keys,p256)=veraxiv_crypto::billing_checkout_read_authorization::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_checkout_read_signer(entry,key,p256)?;
+            return store.authorize_billing_checkout_read(proof,body,profiles,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,&creation_keys,creation_p256);
+        }
+        if checkout_operation {
+            let entry=c.billing_checkouts.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let closed=veraxiv_crypto::billing_checkout::request(body).map_err(|_|Error::Claims)?;
+            let profiles=veraxiv_crypto::billing_checkout::profiles(&private_file(&entry.profile_catalog_path,262_144)?,t).map_err(|_|Error::Configuration)?;
+            let profile=profiles.into_iter().find(|profile|profile.profile_id==closed.profile_id).ok_or(Error::Forbidden)?;closed.bind(&profile).map_err(|_|Error::Claims)?;
+            let proof=human.verify_billing_checkout(token,body,&trust,now)?;
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let raw=private_file(&role.trust_path,262_144)?;let(roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let raw=private_file(&entry.trust_path,262_144)?;let(keys,p256)=veraxiv_crypto::billing_checkout_authorization::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_checkout_signer(entry,key,p256)?;
+            let terminal=if let Some(cfg)=c.billing_checkout_resolutions.iter().find(|cfg|cfg.binding.tenant_id==t){
+                let (resolutions,resolution_p256)=veraxiv_crypto::billing_checkout_resolution_witness::parse_trust(&private_file(&cfg.binding.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+                let (observers,observer_p256)=veraxiv_crypto::billing_checkout_observation_witness::parse_trust(&private_file(&cfg.observation_trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+                let read=c.billing_checkout_reads.iter().find(|read|read.tenant_id==t).ok_or(Error::Configuration)?;let (reads,read_p256)=veraxiv_crypto::billing_checkout_read_authorization::parse_trust(&private_file(&read.trust_path,262_144)?,t).map_err(|_|Error::Trust)?;
+                Some(veraxiv_identity::billing_checkout_resolution::TerminalTrust{resolutions,resolution_p256,observers,observer_p256,reads,read_p256})
+            }else{None};
+            if operation=="dispatch-billing-checkout" {return store.consume_billing_checkout(proof,body,profile,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,terminal.as_ref());}
+            return store.authorize_billing_checkout(proof,body,profile,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,terminal.as_ref());
+        }
+        if portal_operation {
+            let entry=c.billing_portals.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let proof=human.verify_billing_portal(token,body,&trust,now)?;
+            let policy=veraxiv_crypto::parse(&private_file(&entry.profile_catalog_path,4096)?).map_err(|_|Error::Configuration)?;
+            let (bindings,binding_p256)=if let Some(binding)=c.billing_accounts.iter().find(|entry|entry.tenant_id==t){veraxiv_crypto::billing_account_binding::parse_trust(&private_file(&binding.trust_path,262_144)?,t).map_err(|_|Error::Trust)?}else{(Vec::new(),false)};
+            let observed=if let Some(cfg)=c.billing_checkout_bindings.iter().find(|cfg|cfg.binding.tenant_id==t){Some(veraxiv_crypto::billing_checkout_binding_witness::parse_trust(&private_file(&cfg.binding.trust_path,262_144)?,t).map_err(|_|Error::Trust)?)}else{None};
+            let observed_refs=observed.as_ref().map(|(keys,p256)|(keys.as_slice(),*p256));
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let raw=private_file(&role.trust_path,262_144)?;let(roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let raw=private_file(&entry.trust_path,262_144)?;let(keys,p256)=veraxiv_crypto::billing_portal_authorization::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_portal_signer(entry,key,p256)?;
+            if operation=="dispatch-billing-portal" {return store.consume_billing_portal(proof,body,&policy,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,&bindings,binding_p256,observed_refs);}
+            return store.authorize_billing_portal(proof,body,&policy,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256,&bindings,binding_p256,observed_refs);
+        }
+        if billing_operation {
+            let entry=c.billing_accounts.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let body=&request["body"];let closed=veraxiv_crypto::billing_account::request(body).map_err(|_|Error::Claims)?;
+            let catalog=private_file(&entry.profile_catalog_path,262_144)?;
+            let profile=veraxiv_crypto::billing_account::profiles(&catalog,t).map_err(|_|Error::Configuration)?.into_iter().find(|profile|profile.profile_id==closed.profile_id).ok_or(Error::Forbidden)?;
+            closed.bind(&profile).map_err(|_|Error::Claims)?;
+            let proof=human.verify_billing_account(token,body,&trust,now)?;
+            let role=c.console_access.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
+            let raw=private_file(&role.trust_path,262_144)?;let(roles,role_p256)=veraxiv_crypto::console_access_witness::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let raw=private_file(&entry.trust_path,262_144)?;let(keys,p256)=veraxiv_crypto::billing_account_binding::parse_trust(&raw,t).map_err(|_|Error::Trust)?;
+            let key=keys.iter().find(|key|key.issuer==entry.issuer&&key.key_id==entry.key_id).ok_or(Error::Trust)?.clone();
+            let signer=billing_account_signer(entry,key,p256)?;
+            return store.bind_billing_account(proof,body,profile,&c.admin_tenants,&signer,&keys,p256,&roles,role_p256);
         }
         if operation=="retire-organization" {
             let config=c.organization_retirement.iter().find(|entry|entry.tenant_id==t).ok_or(Error::Forbidden)?;
@@ -643,11 +1189,41 @@ fn process(
     if (!admin && operation != "identity"&&!worker_configuration_operation&&!fleet_installation_operation&&!fleet_context_operation) || (admin && operation == "identity") {
         return Err(Error::Forbidden);
     }
-    let mut store = IdentityStore::connect(
-        if admin { &c.admin_dsn } else { &c.runtime_dsn },
-        key,
-        admin,
-    )?;
+    let profile_continuity = c.profile_continuity.as_ref()
+        .filter(|_| admin && operation == "refresh-trust");
+    let mut store = match profile_continuity {
+        Some(config) => {
+            if header != "Admin" {
+                return Err(Error::Header);
+            }
+            operator.authorize_profile_trust()?;
+            let profile = load_continuity_profile(&config.profile_path)?;
+            let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Clock)?;
+            IdentityStore::connect_profile_continuity(&config.dsn, key, &profile, entry)?
+        }
+        None => match captured_administration {
+            Some(config) if admin => {
+                let tenant = request["body"]["tenant_id"].as_str().ok_or(Error::Claims)?;
+                let profile = load_continuity_profile(&config.profile_path)?;
+                if profile.mutation.tenant_id != tenant || !c.admin_tenants.iter().any(|allowed| allowed == tenant) {
+                    return Err(Error::Forbidden);
+                }
+                let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Clock)?;
+                IdentityStore::connect_administration_continuity(&config.dsn, key, &profile, entry)?
+            }
+            _ if !admin && c.workload_continuity_profile_path.is_some() => {
+                let path = c.workload_continuity_profile_path.as_deref().ok_or(Error::Configuration)?;
+                let profile = load_continuity_profile(path)?;
+                let entry = entry.ok_or(Error::Configuration)?.map_err(|_| Error::Clock)?;
+                IdentityStore::connect_continuity(&c.runtime_dsn, key, &profile, entry)?
+            }
+            _ => IdentityStore::connect(
+                if admin { &c.admin_dsn } else { &c.runtime_dsn },
+                key,
+                admin,
+            )?,
+        },
+    };
     if !admin {
         let value = header
             .strip_prefix("Authorization: ")
@@ -707,7 +1283,12 @@ fn process(
             "retire-organization" => store.retire_organization(&operator,&request["body"],request_id),
             "bootstrap-organization" => store.bootstrap_organization(&operator,&request["body"],request_id),
             "refresh-trust" => {
-                let (jwks, fresh_until) = c.workload_trust(veraxiv_identity::store::trusted_now()?)?;
+                let now = if profile_continuity.is_some() {
+                    store.current_operation_seconds()?
+                } else {
+                    veraxiv_identity::store::trusted_now()?
+                };
+                let (jwks, fresh_until) = c.workload_trust(now)?;
                 let expected = request["body"]["expected_revision"]
                     .as_i64()
                     .ok_or(Error::Claims)?;
@@ -784,6 +1365,11 @@ fn telemetry(
         let _ = file.write_all(&encoded);
     }
 }
+fn load_continuity_profile(path: &str) -> Result<veraxiv_continuity_client::ClientConfiguration, Error> {
+    let bytes = private_file(path, 65_536)?;
+    let parsed = veraxiv_crypto::parse(&bytes).map_err(|_| Error::Configuration)?;
+    serde_json::from_value(parsed).map_err(|_| Error::Configuration)
+}
 fn run() -> Result<(), Error> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 2 {
@@ -803,14 +1389,36 @@ fn run() -> Result<(), Error> {
         .map_err(|_| Error::Configuration)?;
     // Verify both scoped roles before binding, never silently fall back to the
     // migrator or an in-memory authority when configured storage is unavailable.
-    IdentityStore::connect(&c.runtime_dsn, key, false)?;
-    IdentityStore::connect(&c.admin_dsn, key, true)?;
-    let workload = listener(&c.workload_socket, c.workload_socket_gid)?;
-    let admin = listener(&c.admin_socket, None)?;
+    let listeners = if c.profile_worker_only {
+        let config = c.profile_continuity.as_ref().ok_or(Error::Configuration)?;
+        let profile = load_continuity_profile(&config.profile_path)?;
+        let entry = veraxiv_continuity_client::OperationEntry::capture().map_err(|_| Error::Clock)?;
+        IdentityStore::connect_profile_continuity(&config.dsn, key, &profile, entry)?;
+        vec![(listener(&c.admin_socket, None)?, true)]
+    } else if c.channel_reviewer_writer_only {
+        let config = c.identity_admin_continuity.as_ref().ok_or(Error::Configuration)?;
+        let profile = load_continuity_profile(&config.profile_path)?;
+        let entry = veraxiv_continuity_client::OperationEntry::capture().map_err(|_| Error::Clock)?;
+        IdentityStore::connect_administration_continuity(&config.dsn, key, &profile, entry)?;
+        vec![(listener(&c.workload_socket, c.workload_socket_gid)?, false)]
+    } else if c.runtime_configuration_writer_only {
+        let config = c.runtime_configuration_continuity.as_ref().ok_or(Error::Configuration)?;
+        let profile = load_continuity_profile(&config.profile_path)?;
+        let entry = veraxiv_continuity_client::OperationEntry::capture().map_err(|_| Error::Clock)?;
+        IdentityStore::connect_runtime_configuration_continuity(&config.dsn, key, &profile, entry)?;
+        vec![(listener(&c.workload_socket, c.workload_socket_gid)?, false)]
+    } else {
+        IdentityStore::connect(&c.runtime_dsn, key, false)?;
+        IdentityStore::connect(&c.admin_dsn, key, true)?;
+        vec![
+            (listener(&c.workload_socket, c.workload_socket_gid)?, false),
+            (listener(&c.admin_socket, None)?, true),
+        ]
+    };
     let c = Arc::new(c);
     let count = Arc::new(AtomicUsize::new(0));
     let log_lock = Arc::new(Mutex::new(()));
-    for (listener, is_admin) in [(workload, false), (admin, true)] {
+    for (listener, is_admin) in listeners {
         let c = Arc::clone(&c);
         let count = Arc::clone(&count);
         let log_lock = Arc::clone(&log_lock);
@@ -819,6 +1427,13 @@ fn run() -> Result<(), Error> {
                 let Ok(mut stream) = connection else {
                     continue;
                 };
+                let capture_entry = if is_admin {
+                    c.profile_continuity.is_some() || c.identity_admin_continuity.is_some()
+                } else {
+                    c.console_access_continuity.is_some() || c.runtime_configuration_continuity.is_some()
+                        || c.identity_admin_continuity.is_some() || c.workload_continuity_profile_path.is_some()
+                };
+                let entry = capture_entry.then(veraxiv_continuity_client::OperationEntry::capture);
                 if count.fetch_add(1, Ordering::SeqCst) >= c.maximum_connections {
                     count.fetch_sub(1, Ordering::SeqCst);
                     continue;
@@ -829,7 +1444,7 @@ fn run() -> Result<(), Error> {
                 std::thread::spawn(move || {
                     let start = nanos();
                     let id = fresh_id().unwrap_or_else(|_| "unavailable".into());
-                    let result = process(&stream, is_admin, &c, key, &id);
+                    let result = process(&stream, is_admin, &c, key, &id, entry);
                     let response = match &result {
                         Ok(value) => json!({"status":200,"data":value}),
                         Err(error) => {
@@ -866,6 +1481,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsupported_directory_writers_refuse_when_continuity_is_configured() {
+        for operation in ["bootstrap-console-root", "create-membership-invitation",
+            "accept-membership-invitation", "revoke-membership-invitation",
+            "propose-console-ownership", "accept-console-ownership"] {
+            assert!(matches!(unsupported_directory_writer(operation, true), Err(Error::Configuration)));
+            assert!(unsupported_directory_writer(operation, false).is_ok());
+        }
+    }
+    #[test]
+    fn unrelated_operations_are_not_classified_as_unsupported_directory_writers() {
+        for operation in ["grant-role", "revoke-role", "configure-runtime", "read-runtime-configuration"] {
+            assert!(unsupported_directory_writer(operation, true).is_ok());
+        }
+    }
+
     fn channel_reviewer_fixture()->(SnapshotFixture,ConsoleRoleWitnessEntry,veraxiv_crypto::TrustedKey){
         let fixture=SnapshotFixture::new();let path=fixture.directory.join("reviewers.seed");
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[104;32]).unwrap();
@@ -894,6 +1525,31 @@ mod tests {
         let entry:ConsoleRoleWitnessEntry=serde_json::from_value(serde_json::to_value(&config.channel_reviewers[0]).unwrap()).unwrap();config.channel_reviewers.push(entry);assert!(config.validate(100).is_err());
         config.channel_reviewers.pop();config.channel_reviewers[0].tenant_id="tenant-b".into();assert!(config.validate(100).is_err());
     }
+    #[test]
+    fn dedicated_reviewer_worker_refuses_unrelated_operations_before_storage() {
+        let mut c = configuration();
+        c.channel_reviewer_writer_only = true;
+        let uid = unsafe { libc::geteuid() };
+        c.workload_uids = vec![uid];
+        c.admin_uids = vec![uid];
+        c.trust_uids.clear();
+        for (is_admin, operation) in [
+            (false, "identity"),
+            (false, "configure-runtime"),
+            (false, "grant-role"),
+            (true, "change-channel-reviewer"),
+        ] {
+            let (server, mut client) = UnixStream::pair().unwrap();
+            let request = json!({"schema_version":"1.0","operation":operation,"body":{}});
+            write!(client, "Human-Admin: Bearer fixture\n{request}").unwrap();
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+            assert!(matches!(
+                process(&server, is_admin, &c, [0; 32], "request-a", None),
+                Err(Error::Forbidden)
+            ), "{operation}");
+        }
+    }
+
     fn runtime_custody_fixture()->(SnapshotFixture,RuntimeWitnessEntry,veraxiv_crypto::TrustedKey) {
         let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
@@ -982,6 +1638,161 @@ mod tests {
     fn retirement_custody_foreign_purpose_and_key_id_refuse(){for mode in 0..2{let(_fixture,config,mut key)=retirement_custody_fixture();if mode==0{key.kind=veraxiv_crypto::runtime_configuration_witness::KIND.into();}else{key.key_id="foreign-key".into();}assert!(retirement_witness_signer(&config,key,false).is_err());}}
     #[test]
     fn retirement_custody_unknown_fields_and_non_p256_managed_selection_refuse(){let(_fixture,mut config,key)=retirement_custody_fixture();let mut value=serde_json::to_value(&config).unwrap();value["role"]=json!("identity_admin");assert!(serde_json::from_value::<RetirementWitnessEntry>(value).is_err());config.secret_path.clear();config.managed_signer_profile_path=Some("/run/private/roles.json".into());assert!(retirement_witness_signer(&config,key,false).is_err());}
+    fn billing_account_custody_fixture()->(SnapshotFixture,BillingAccountWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_account_binding::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingAccountWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_account_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_account_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_account_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_account_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_account_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_account_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_account_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_account_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_account_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_account_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_account_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_account_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_account_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_account_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_account_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingAccountWitnessEntry>(value).is_err());}
+    fn billing_portal_custody_fixture()->(SnapshotFixture,BillingPortalWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_portal_authorization::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingPortalWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_portal_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_portal_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_portal_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_portal_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_portal_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_portal_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_portal_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_portal_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_portal_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_portal_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_portal_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_portal_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_portal_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_portal_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_portal_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingPortalWitnessEntry>(value).is_err());}
+    fn billing_checkout_custody_fixture()->(SnapshotFixture,BillingCheckoutWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_checkout_authorization::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingCheckoutWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_checkout_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_checkout_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_checkout_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_checkout_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_checkout_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_checkout_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_checkout_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_checkout_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_checkout_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_checkout_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_checkout_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_checkout_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_checkout_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingCheckoutWitnessEntry>(value).is_err());}
+    fn billing_checkout_read_custody_fixture()->(SnapshotFixture,BillingCheckoutReadWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_checkout_read_authorization::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingCheckoutReadWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_checkout_read_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_checkout_read_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_checkout_read_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_checkout_read_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_checkout_read_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_checkout_read_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_checkout_read_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_checkout_read_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_read_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_checkout_read_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_checkout_read_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_checkout_read_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_read_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_checkout_read_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_checkout_read_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingCheckoutReadWitnessEntry>(value).is_err());}
+
+    #[cfg(feature="aws-kms")]
+    fn checkout_profiles_configuration()->Configuration {
+        let mut c=configuration();
+        c.human_admin=Some(serde_json::from_value(json!({"profile":c.profile,"required_acr":"mfa","required_amr":"otp","maximum_step_up_age_seconds":300,"jwks_path":"/private/human.json","allowed_uids":[1001]})).unwrap());
+        c.console_access=vec![serde_json::from_value(json!({"tenant_id":"tenant-a","trust_path":"/private/roles.json","secret_path":"/private/roles.seed","issuer":"identity-a","key_id":"roles-a"})).unwrap()];
+        c.billing_checkouts=vec![serde_json::from_value(json!({"tenant_id":"tenant-a","profile_catalog_path":"/private/catalog.json","trust_path":"/private/checkout-roots.json","managed_signer_profile_path":"/private/checkout-profile.json","issuer":"identity-a","key_id":"checkout-a"})).unwrap()];
+        c.billing_checkout_reads=vec![serde_json::from_value(json!({"tenant_id":"tenant-a","profile_catalog_path":"/private/catalog.json","trust_path":"/private/read-roots.json","managed_signer_profile_path":"/private/read-profile.json","issuer":"identity-a","key_id":"read-a"})).unwrap()];c
+    }
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_profiles_distinct_managed_custody_with_omitted_seeds_is_valid(){let c=checkout_profiles_configuration();assert!(c.validate(100).is_ok());}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_profiles_same_selected_managed_file_is_rejected(){let mut c=checkout_profiles_configuration();c.billing_checkout_reads[0].managed_signer_profile_path=c.billing_checkouts[0].managed_signer_profile_path.clone();assert!(c.validate(100).is_err());}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_profiles_mixed_seed_and_managed_selection_is_rejected(){let mut c=checkout_profiles_configuration();c.billing_checkout_reads[0].secret_path="/private/read.seed".into();assert!(c.validate(100).is_err());}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_profiles_foreign_catalog_or_tenant_is_rejected(){for mode in 0..2{let mut c=checkout_profiles_configuration();if mode==0{c.billing_checkout_reads[0].profile_catalog_path="/private/foreign-catalog.json".into()}else{c.billing_checkout_reads[0].tenant_id="tenant-b".into()}assert!(c.validate(100).is_err());}}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_profiles_custody_alias_of_public_root_or_catalog_is_rejected(){for mode in 0..2{let mut c=checkout_profiles_configuration();let entry=&mut c.billing_checkout_reads[0];entry.managed_signer_profile_path=Some(if mode==0{entry.trust_path.clone()}else{entry.profile_catalog_path.clone()});assert!(c.validate(100).is_err());}}
+    fn billing_checkout_binding_custody_fixture()->(SnapshotFixture,BillingCheckoutBindingWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_checkout_binding_witness::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingCheckoutBindingWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_checkout_binding_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_checkout_binding_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_checkout_binding_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_checkout_binding_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_checkout_binding_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_checkout_binding_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_checkout_binding_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_checkout_binding_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_binding_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_checkout_binding_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_checkout_binding_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_checkout_binding_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_binding_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_checkout_binding_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_checkout_binding_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingCheckoutBindingWitnessEntry>(value).is_err());}
+    fn billing_checkout_resolution_custody_fixture()->(SnapshotFixture,BillingCheckoutResolutionWitnessEntry,veraxiv_crypto::TrustedKey) {
+        let fixture=SnapshotFixture::new();let path=fixture.directory.join("runtime.seed");
+        let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();file.write_all(&[93;32]).unwrap();
+        let key=veraxiv_crypto::TrustedKey{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),kind:veraxiv_crypto::billing_checkout_resolution_witness::KIND.into(),key_id:"runtime-a".into(),algorithm:veraxiv_crypto::Algorithm::Ed25519,
+            public_key:ed25519_dalek::SigningKey::from_bytes(&[93;32]).verifying_key().as_bytes().to_vec(),not_before:chrono::Utc::now()-chrono::Duration::days(1),not_after:chrono::Utc::now()+chrono::Duration::days(1),retired_at:None,invalid_from:None,entire_history_invalid:false};
+        let config=BillingCheckoutResolutionWitnessEntry{tenant_id:"tenant-a".into(),issuer:"identity-a".into(),key_id:"runtime-a".into(),profile_catalog_path:fixture.directory.join("profiles.json").to_str().unwrap().into(),trust_path:fixture.directory.join("roots.json").to_str().unwrap().into(),secret_path:path.to_str().unwrap().into(),managed_signer_profile_path:None};
+        (fixture,config,key)
+    }
+    #[test]
+    fn billing_checkout_resolution_custody_existing_private_seed_selects_matching_root(){let(_fixture,config,key)=billing_checkout_resolution_custody_fixture();assert!(config.custody_valid_for(false));let signer=billing_checkout_resolution_signer(&config,key.clone(),false).unwrap();assert_eq!(signer.trusted_key().public_key,key.public_key);}
+    #[test]
+    fn billing_checkout_resolution_custody_hosted_and_mixed_local_selection_refuse(){let(_fixture,mut config,_)=billing_checkout_resolution_custody_fixture();assert!(!config.custody_valid_for(true));config.managed_signer_profile_path=Some("/run/private/managed.json".into());assert!(!config.custody_valid_for(false));}
+    #[test]
+    fn billing_checkout_resolution_custody_wrong_private_seed_refuses_without_fallback(){let(_fixture,config,key)=billing_checkout_resolution_custody_fixture();fs::write(&config.secret_path,[94u8;32]).unwrap();assert!(billing_checkout_resolution_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_resolution_custody_public_and_linked_secret_files_refuse(){let(fixture,config,key)=billing_checkout_resolution_custody_fixture();fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o644)).unwrap();assert!(billing_checkout_resolution_signer(&config,key.clone(),false).is_err());fs::set_permissions(&config.secret_path,fs::Permissions::from_mode(0o600)).unwrap();fs::hard_link(&config.secret_path,fixture.directory.join("linked.seed")).unwrap();assert!(billing_checkout_resolution_signer(&config,key,false).is_err());}
+    #[test]
+    fn billing_checkout_resolution_custody_foreign_scope_and_unknown_config_fields_refuse(){let(_fixture,config,mut key)=billing_checkout_resolution_custody_fixture();key.tenant_id="tenant-b".into();assert!(billing_checkout_resolution_signer(&config,key,false).is_err());let mut value=serde_json::to_value(config).unwrap();value["permissions"]=json!(["ALLOW"]);assert!(serde_json::from_value::<BillingCheckoutResolutionWitnessEntry>(value).is_err());}
+
+    #[cfg(feature="aws-kms")]
+    fn checkout_transition_profiles_configuration()->Configuration {
+        let mut c=checkout_profiles_configuration();
+        c.billing_checkout_bindings=vec![serde_json::from_value(json!({"tenant_id":"tenant-a","profile_catalog_path":"/private/catalog.json","trust_path":"/private/binding-roots.json","managed_signer_profile_path":"/private/binding-profile.json","issuer":"identity-a","key_id":"binding-a","observation_trust_path":"/private/observations.json"})).unwrap()];
+        c.billing_checkout_resolutions=vec![serde_json::from_value(json!({"tenant_id":"tenant-a","profile_catalog_path":"/private/catalog.json","trust_path":"/private/resolution-roots.json","managed_signer_profile_path":"/private/resolution-profile.json","issuer":"identity-a","key_id":"resolution-a","observation_trust_path":"/private/observations.json"})).unwrap()];c
+    }
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_transition_profiles_distinct_managed_purposes_are_valid(){assert!(checkout_transition_profiles_configuration().validate(100).is_ok());}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_transition_profiles_selected_custody_cannot_share_read_or_creation(){for mode in 0..2{let mut c=checkout_transition_profiles_configuration();c.billing_checkout_bindings[0].binding.managed_signer_profile_path=if mode==0{c.billing_checkout_reads[0].managed_signer_profile_path.clone()}else{c.billing_checkouts[0].managed_signer_profile_path.clone()};assert!(c.validate(100).is_err());}}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_transition_profiles_resolution_custody_cannot_share_binding(){let mut c=checkout_transition_profiles_configuration();c.billing_checkout_resolutions[0].binding.managed_signer_profile_path=c.billing_checkout_bindings[0].binding.managed_signer_profile_path.clone();assert!(c.validate(100).is_err());}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_transition_profiles_observation_roots_cannot_alias_managed_custody(){for mode in 0..2{let mut c=checkout_transition_profiles_configuration();if mode==0{let e=&mut c.billing_checkout_bindings[0];e.observation_trust_path=e.binding.custody_path().into()}else{let e=&mut c.billing_checkout_resolutions[0];e.observation_trust_path=e.binding.custody_path().into()}assert!(c.validate(100).is_err());}}
+    #[cfg(feature="aws-kms")]
+    #[test]
+    fn checkout_transition_profiles_missing_observation_or_wrong_catalog_refuse(){for mode in 0..2{let mut c=checkout_transition_profiles_configuration();if mode==0{c.billing_checkout_bindings[0].observation_trust_path.clear()}else{c.billing_checkout_resolutions[0].binding.profile_catalog_path="/private/foreign.json".into()}assert!(c.validate(100).is_err());}}
+
     struct SnapshotFixture { directory: std::path::PathBuf, config: Configuration }
     impl Drop for SnapshotFixture {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.directory); }
@@ -1076,6 +1887,54 @@ mod tests {
             "io_timeout_seconds":5, "maximum_connections":128, "telemetry_path":""
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn workload_continuity_requires_private_profile_and_runtime_role_configuration() {
+        let mut c = configuration();
+        c.workload_continuity_profile_path = Some("/private/workload-continuity.json".into());
+        assert!(matches!(c.validate(100), Err(Error::Configuration)));
+        c.runtime_dsn = "host=/private/db user=vrx_identity_runtime".into();
+        assert!(c.validate(100).is_ok());
+        c.workload_continuity_profile_path = Some("relative.json".into());
+        assert!(matches!(c.validate(100), Err(Error::Configuration)));
+    }
+
+    #[test]
+    fn dedicated_runtime_configuration_writer_refuses_other_database_authority() {
+        let mut encoded = serde_json::to_value(configuration()).unwrap();
+        encoded["runtime_configuration_writer_only"] = json!(true);
+        encoded["trust_uids"] = json!([]);
+        encoded["human_admin"] = json!({
+            "profile": encoded["profile"], "required_acr": "mfa", "required_amr": "otp",
+            "maximum_step_up_age_seconds": 300, "jwks_path": "/private/human.json",
+            "allowed_uids": [1001],
+        });
+        encoded["runtime_configuration"] = json!([{
+            "tenant_id": "tenant-a", "profile_catalog_path": "/private/catalog.json",
+            "trust_path": "/private/runtime-trust.json", "secret_path": "/private/runtime.seed",
+            "issuer": "runtime-issuer", "key_id": "key",
+        }]);
+        let continuity = json!({
+            "dsn": "host=/private/db user=vrx_identity_configuration_native",
+            "profile_path": "/private/continuity.json",
+        });
+        encoded["runtime_configuration_continuity"] = continuity.clone();
+        let valid: Configuration = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(valid.validate(100).is_ok());
+        for (field, value) in [
+            ("runtime_configuration_continuity", Value::Null),
+            ("runtime_dsn", json!("host=/private/db user=vrx_identity_runtime")),
+            ("admin_dsn", json!("host=/private/db user=vrx_identity_admin")),
+            ("trust_uids", json!([1002])),
+            ("profile_worker_only", json!(true)),
+            ("identity_admin_continuity", continuity),
+        ] {
+            let mut invalid = encoded.clone();
+            invalid[field] = value;
+            let parsed: Configuration = serde_json::from_value(invalid).unwrap();
+            assert!(matches!(parsed.validate(100), Err(Error::Configuration)), "{field}");
+        }
     }
 
     #[test]

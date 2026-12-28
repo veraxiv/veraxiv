@@ -91,6 +91,9 @@ pub enum PolicyError {
 pub type Result<T> = std::result::Result<T, PolicyError>;
 
 pub mod repository;
+pub mod generic;
+pub mod generic_decision;
+mod deadline_io;
 pub mod fleet_installation;
 pub use repository::{
     ActiveDecisionProvider, ShadowDecisionProvider, EvaluationPublication, LeasedActionProposal, ReevaluationPublication,
@@ -382,26 +385,8 @@ pub fn evaluate_decision_signal_over_unix(
     let deadline=std::time::Instant::now().checked_add(timeout).ok_or(PolicyError::Signal)?;
     let mut stream = veraxiv_crypto::local_ipc::connect_verified(socket_name, owner, None)
         .map_err(|_| PolicyError::Signal)?;
-    let write_all=|stream:&mut UnixStream,mut bytes:&[u8]|->Result<()>{
-        while !bytes.is_empty(){
-            let remaining=deadline.checked_duration_since(std::time::Instant::now()).filter(|duration|!duration.is_zero()).ok_or(PolicyError::Signal)?;
-            stream.set_write_timeout(Some(remaining)).map_err(|_|PolicyError::Signal)?;
-            let count=stream.write(bytes).map_err(|_|PolicyError::Signal)?;
-            if count==0{return Err(PolicyError::Signal);}
-            bytes=&bytes[count..];
-        }
-        Ok(())
-    };
-    let read_all=|stream:&mut UnixStream,mut bytes:&mut[u8]|->Result<()>{
-        while !bytes.is_empty(){
-            let remaining=deadline.checked_duration_since(std::time::Instant::now()).filter(|duration|!duration.is_zero()).ok_or(PolicyError::Signal)?;
-            stream.set_read_timeout(Some(remaining)).map_err(|_|PolicyError::Signal)?;
-            let count=stream.read(bytes).map_err(|_|PolicyError::Signal)?;
-            if count==0{return Err(PolicyError::Signal);}
-            bytes=&mut bytes[count..];
-        }
-        Ok(())
-    };
+    let write_all=|stream:&mut UnixStream,bytes:&[u8]|deadline_io::write_all(stream,bytes,deadline).map_err(|_|PolicyError::Signal);
+    let read_all=|stream:&mut UnixStream,bytes:&mut[u8]|deadline_io::read_exact(stream,bytes,deadline).map_err(|_|PolicyError::Signal);
     let request_length = u32::try_from(request_bytes.len()).map_err(|_| PolicyError::Signal)?;
     write_all(&mut stream,&request_length.to_be_bytes())?;
     write_all(&mut stream,&request_bytes)?;
@@ -552,9 +537,17 @@ fn parse_required_signals(payload: &Value) -> Result<Vec<RequiredSignalRef>> {
     Ok(output)
 }
 
+fn verify_bundle_signature(envelope:&[u8],tenant_id:&str,keys:&[TrustedKey],p256_enabled:bool)->Result<veraxiv_crypto::SignatureFacts>{
+ let value=veraxiv_crypto::parse(envelope).map_err(|_|PolicyError::Bundle)?;
+ (if value["payload"]["schema_version"]=="2.0"{
+  veraxiv_crypto::v2::verify_envelope(envelope,"policy-bundle",tenant_id,keys,p256_enabled)
+ }else{verify_envelope(envelope,"policy-bundle",tenant_id,keys,p256_enabled)}).map_err(|_|PolicyError::Bundle)
+}
+
 /// Verifies signed catalog payload and each exact Rego byte sequence before OPA sees it.
 pub struct VerifiedBundle {
     tenant_id: String,
+    contract_version: String,
     bundle_digest: String,
     engine_version: String,
     engine: PolicyEngineKind,
@@ -570,6 +563,14 @@ pub struct VerifiedBundle {
 }
 
 impl VerifiedBundle {
+    pub fn contract_version(&self)->&str{&self.contract_version}
+    pub fn decision_ttl_ms(&self)->i64{self.decision_ttl_ms}
+    /// Read-only typed policy reconstructed from the exact verified compiler
+    /// source. This is not a live eligibility or scenario signing API.
+    pub fn generic_policy(&self)->Result<generic::GenericPolicy>{
+        if self.contract_version!="2.0"||self.rules.len()!=1||self.rules[0].0!=generic::RULE_PATH{return Err(PolicyError::Bundle);}
+        generic::GenericPolicy::from_verified_source(&self.rules[0].1)
+    }
     pub fn tenant_id(&self) -> &str {
         &self.tenant_id
     }
@@ -611,8 +612,7 @@ impl VerifiedBundle {
         keys: &[TrustedKey],
         activation_generation: u64,
     ) -> Result<Self> {
-        let facts = verify_envelope(envelope, "policy-bundle", tenant_id, keys, false)
-            .map_err(|_| PolicyError::Bundle)?;
+        let facts = verify_bundle_signature(envelope, tenant_id, keys, false)?;
         let value: Value = serde_json::from_slice(envelope).map_err(|_| PolicyError::Bundle)?;
         let payload = value.get("payload").ok_or(PolicyError::Bundle)?;
         let engine = match payload.get("engine").and_then(Value::as_str) {
@@ -689,8 +689,10 @@ impl VerifiedBundle {
         if rules.is_empty() {
             return Err(PolicyError::Rule);
         }
+        if payload["schema_version"]=="2.0"{generic::GenericPolicy::verify_bundle(payload,&rules)?;}
         Ok(Self {
             tenant_id: tenant_id.to_owned(),
+            contract_version: facts.schema_version,
             bundle_digest: facts.object_digest,
             engine_version: payload["engine_version"]
                 .as_str()
@@ -739,8 +741,7 @@ impl VerifiedBundle {
         activation_generation: u64,
         p256_enabled: bool,
     ) -> Result<Self> {
-        let facts = verify_envelope(envelope, "policy-bundle", tenant_id, keys, p256_enabled)
-            .map_err(|_| PolicyError::Bundle)?;
+        let facts = verify_bundle_signature(envelope, tenant_id, keys, p256_enabled)?;
         let value: Value = serde_json::from_slice(envelope).map_err(|_| PolicyError::Bundle)?;
         let payload = value.get("payload").ok_or(PolicyError::Bundle)?;
         let engine = match payload.get("engine").and_then(Value::as_str) {
@@ -814,8 +815,10 @@ impl VerifiedBundle {
         if rules.is_empty() {
             return Err(PolicyError::Rule);
         }
+        if payload["schema_version"]=="2.0"{generic::GenericPolicy::verify_bundle(payload,&rules)?;}
         Ok(Self {
             tenant_id: tenant_id.to_owned(),
+            contract_version: facts.schema_version,
             bundle_digest: facts.object_digest,
             engine_version: payload["engine_version"]
                 .as_str()
@@ -862,6 +865,11 @@ pub struct OpaSidecar {
 }
 
 impl OpaSidecar {
+    /// Stop only this owned sidecar. Subsequent evaluations remain fail-closed.
+    pub fn shutdown(&mut self)->Result<()>{
+        if self.child.try_wait().map_err(|_|PolicyError::Engine)?.is_none(){self.child.kill().map_err(|_|PolicyError::Engine)?;}
+        self.child.wait().map_err(|_|PolicyError::Engine)?;Ok(())
+    }
     pub fn start(opa: &Path, bundle: &VerifiedBundle, private_dir: &Path) -> Result<Self> {
         if bundle.engine != PolicyEngineKind::Opa {
             return Err(PolicyError::Bundle);
@@ -1211,6 +1219,8 @@ impl PolicyRuntime {
         opa_binary: Option<&Path>,
         private_dir: Option<&Path>,
     ) -> Result<Self> {
+        // v2 generic inputs must never become legacy Boolean policy decisions.
+        if bundle.contract_version!="1.0"{return Err(PolicyError::Bundle);}
         match bundle.engine {
             PolicyEngineKind::Opa => Ok(Self {
                 engine: RuntimeEngine::Opa(OpaSidecar::start(
@@ -1613,6 +1623,7 @@ pub fn signed_decision_until_with_p256(
     result:&PolicyResult, context:&DecisionContext, bundle:&VerifiedBundle,
     signer:&dyn ScopedSigner, now:DateTime<Utc>, deadline:Option<DateTime<Utc>>, p256_enabled:bool,
 )->Result<Vec<u8>> {
+    if bundle.contract_version!="1.0"{return Err(PolicyError::Decision);}
     veraxiv_crypto::signing::validate_scoped_key(signer.trusted_key(),p256_enabled).map_err(|_|PolicyError::Decision)?;
     let signed_signal_unavailable = result.outcome == "REQUIRE_VERIFICATION"
         && result
@@ -2039,11 +2050,18 @@ mod tests {
 
     #[test]
     fn local_signal_transport_is_bounded_and_sends_only_projected_contract_input() {
-        use std::os::unix::net::UnixListener;
+        use std::os::unix::{net::UnixListener,fs::PermissionsExt};
 
-        let socket_path =
-            Path::new("/tmp").join(format!("vrx-signal-{}.sock", random_token().unwrap()));
+        // Match the current IPC boundary: canonical owner-private directory
+        // and 0600 socket, rather than a world-writable /tmp socket fixture.
+        let directory=Path::new("/tmp").join(format!("vrx-sig-{}",random_token().unwrap()));
+        fs::create_dir(&directory).unwrap();fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).unwrap();
+        let directory=directory.canonicalize().unwrap();
+        struct SignalFixture(PathBuf);
+        impl Drop for SignalFixture{fn drop(&mut self){let _=fs::remove_file(self.0.join("peer.sock"));let _=fs::remove_dir(&self.0);}}
+        let _cleanup=SignalFixture(directory.clone());let socket_path=directory.join("peer.sock");
         let listener = UnixListener::bind(&socket_path).unwrap();
+        fs::set_permissions(&socket_path,fs::Permissions::from_mode(0o600)).unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut header = [0; 4];
@@ -2059,6 +2077,8 @@ mod tests {
                 .unwrap();
             stream.write_all(&response).unwrap();
         });
+        veraxiv_crypto::local_ipc::verify(socket_path.to_str().unwrap(),unsafe{libc::geteuid()},None).unwrap();
+        veraxiv_crypto::parse(&serde_json::to_vec(&signal_value()).unwrap()).unwrap();
         let request = json!({"schema_version":"1.1","input":{"action":{"kind":"deploy"}}});
         let response =
             evaluate_decision_signal_over_unix(&socket_path, &request, Duration::from_secs(1))
@@ -2069,6 +2089,7 @@ mod tests {
         );
         server.join().unwrap();
         fs::remove_file(socket_path).unwrap();
+        fs::remove_dir(directory).unwrap();
     }
 
     #[test]

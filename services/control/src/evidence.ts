@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { readTenantTrust } from "./tenant-trust.js";
+import { canonicalJson } from "./canonical-json.js";
 
 export type EvidenceCheck =
   | "PASS"
@@ -41,6 +42,25 @@ export type EvidenceRecord = Readonly<{
   bundle?: ReceiptBundle;
 }>;
 export type ReceiptBundle = Readonly<Record<string, unknown>>;
+
+/** Assemble public committed source and log proof; the returned value still
+ * requires verification under separately configured tenant trust. */
+export function assembleGenericReceiptBundle(row:Readonly<{tenantId:string;actionId:string;receiptId:string;authorizationId:string;status:string;bundle:unknown;commitment:unknown}>):ReceiptBundle {
+  const invalid=()=>{throw new Error('GENERIC_EVIDENCE_INVALID');};
+  const object=(value:unknown):Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:invalid();
+  if(row.status!=='COMMITTED'||! /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.tenantId)||! /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.actionId)||! /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.authorizationId))return invalid();
+  const source=object(row.bundle),commitment=object(row.commitment);
+  const action=object(source.action),disclosure=object(source.disclosure),payload=object(disclosure.payload),admission=object(object(source.admission).payload);
+  if(source.schema_version!=='2.0'||Object.hasOwn(source,'transparency')||action.tenant_id!==row.tenantId||action.action_id!==row.actionId||payload.tenant_id!==row.tenantId||payload.action_id!==row.actionId||admission.authorization_id!==row.authorizationId||admission.action_id!==row.actionId)return invalid();
+  const expectedReceiptId='v2:'+createHash('sha256').update(row.actionId,'utf8').digest('hex');
+  const disclosureBytes=Buffer.from(canonicalJson(disclosure),'utf8');
+  if(disclosureBytes.length>1_048_576||commitment.schema_version!=='2.0'||row.receiptId!==expectedReceiptId||commitment.receipt_id!==expectedReceiptId||commitment.receipt_digest!=='sha256:'+createHash('sha256').update(disclosureBytes).digest('hex'))return invalid();
+  const checkpoint=object(commitment.checkpoint),checkpointPayload=object(checkpoint.payload),inclusion=object(commitment.inclusion),consistency=object(commitment.consistency);
+  if(checkpointPayload.tenant_id!==row.tenantId||checkpointPayload.log_id!==inclusion.log_id||checkpointPayload.log_id!==consistency.log_id)return invalid();
+  const assembled={...source,transparency:{checkpoint,inclusion,consistency}};
+  if(Buffer.byteLength(canonicalJson(assembled),'utf8')>1_048_576)return invalid();
+  return Object.freeze(assembled);
+}
 
 const sha256 = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest();
@@ -127,11 +147,28 @@ export function buildInclusionProof(
 export function verifyReceiptBundle(
   tenantId: string,
   bundle: ReceiptBundle,
+  timeoutMs = 3_000,
 ): Readonly<{
   status: EvidenceVerificationStatus;
   checks?: EvidenceChecks;
   diagnostics?: readonly string[];
 }> {
+  return verifyBundle(tenantId,bundle,timeoutMs,false);
+}
+
+/** Verify a complete generic-v2 bundle with separately configured tenant roots.
+ * This returns evidence status only; it is not an execution permit. */
+export function verifyGenericReceiptBundle(tenantId:string,bundle:ReceiptBundle,timeoutMs=3_000):Readonly<{
+  status:EvidenceVerificationStatus; diagnostics?:readonly string[];
+}> {
+  if(bundle.schema_version!=='2.0')return Object.freeze({status:'INVALID'});
+  return verifyBundle(tenantId,bundle,timeoutMs,true);
+}
+
+function verifyBundle(tenantId:string,bundle:ReceiptBundle,timeoutMs:number,generic:boolean):Readonly<{
+  status:EvidenceVerificationStatus; checks?:EvidenceChecks; diagnostics?:readonly string[];
+}> {
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>3_000)return Object.freeze({status:'UNAVAILABLE'});
   const verifier = process.env.VERAXIV_RECEIPT_VERIFY_BIN;
   if (
     !verifier ||
@@ -139,7 +176,12 @@ export function verifyReceiptBundle(
       !process.env.VERAXIV_RECEIPT_TRUST_DIRECTORY)
   )
     return Object.freeze({ status: "NOT_CONFIGURED" });
-  const directory = mkdtempSync(join(tmpdir(), "veraxiv-evidence-"));
+  let directory: string;
+  try {
+    directory = mkdtempSync(join(tmpdir(), "veraxiv-evidence-"));
+  } catch {
+    return Object.freeze({ status: "UNAVAILABLE" });
+  }
   const bundlePath = join(directory, "receipt-bundle.json");
   try {
     const configured = readTenantTrust(
@@ -165,7 +207,7 @@ export function verifyReceiptBundle(
         return Object.freeze({ status: "NOT_CONFIGURED" });
       kinds.add(key.kind);
     }
-    if (!kinds.has("execution-receipt") || !kinds.has("log-checkpoint"))
+    if (!kinds.has(generic ? "generic-receipt-disclosure" : "execution-receipt") || !kinds.has("log-checkpoint"))
       return Object.freeze({ status: "NOT_CONFIGURED" });
     writeFileSync(bundlePath, JSON.stringify(bundle), {
       mode: 0o600,
@@ -175,7 +217,7 @@ export function verifyReceiptBundle(
     writeFileSync(trustPath, configured.bytes, { mode: 0o600, flag: "wx" });
     const result = spawnSync(verifier, [trustPath, bundlePath], {
       encoding: "buffer",
-      timeout: 3_000,
+      timeout: timeoutMs,
       maxBuffer: 32_768,
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -205,11 +247,13 @@ export function verifyReceiptBundle(
       });
     const checks = output.checks;
     const diagnostics = output.diagnostic_codes;
-    if (!checks || typeof checks !== "object" || !Array.isArray(diagnostics))
+    if (generic && (output.schema_version !== "2.0" || result.status !== (status === "VERIFIED_UNDER_POLICY" ? 0 : status === "INCOMPLETE" ? 2 : 1)))
+      return Object.freeze({status:"UNAVAILABLE"});
+    if ((!generic && (!checks || typeof checks !== "object")) || !Array.isArray(diagnostics))
       return Object.freeze({ status: "UNAVAILABLE" });
     return Object.freeze({
       status,
-      checks: Object.freeze(checks as EvidenceChecks),
+      ...(!generic ? {checks:Object.freeze(checks as EvidenceChecks)} : {}),
       diagnostics: Object.freeze(
         diagnostics.filter(
           (item): item is string =>
@@ -220,6 +264,10 @@ export function verifyReceiptBundle(
   } catch {
     return Object.freeze({ status: "UNAVAILABLE" });
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      return Object.freeze({ status: "UNAVAILABLE" });
+    }
   }
 }

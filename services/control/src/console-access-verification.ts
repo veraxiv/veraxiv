@@ -8,7 +8,7 @@ import {rejectDuplicateJsonKeys} from "./strict-json.js";
 import type {Role} from "./policy-lifecycle.js";
 
 const managedRoles=new Set<Role>(["policy_author","policy_reviewer","policy_publisher","policy_operator",
-  "console_reader","incident_responder","operational_ingestor","privacy_admin","identity_admin"]);
+  "console_reader","incident_responder","operational_ingestor","privacy_admin","identity_admin","billing_admin"]);
 const identifier=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export type ConsoleEpochVerifier=(tenant:string,principal:string,epochs:unknown)=>Promise<readonly Role[]>;
 export type ConsoleRootVerifier=(tenant:string,principal:string,issuer:string,subject:string,candidate:unknown)=>Promise<readonly Role[]>;

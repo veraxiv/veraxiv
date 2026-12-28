@@ -14,7 +14,7 @@ Veraxiv sits between an agent and a consequential action. It establishes who is 
 
 The Open Core package is built for a single operator to run and understand locally. It includes the web application and read-only console, control API, local identity and policy services, enforcement components, four language SDKs, an MCP server, and a constrained PostgreSQL demonstration target. Build and run the stack on your own machine with Docker Compose.
 
-<p align="center"><a href="https://github.com/franciscohumarang/veraxiv">Source</a> · <a href="INSTALL.md">Install</a> · <a href="docs/README.md">Documentation index</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CAPABILITIES.md">Capabilities and status</a></p>
+<p align="center"><a href="https://github.com/veraxiv/veraxiv">Source</a> · <a href="INSTALL.md">Install</a> · <a href="docs/README.md">Documentation index</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CAPABILITIES.md">Capabilities and status</a></p>
 
 ## Community operator manual
 
@@ -22,7 +22,7 @@ Start with the [Community 101 operator manual](docs/community/COMMUNITY-MANUAL.m
 
 ## Editions and deployment
 
-This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Hosted and Enterprise are not currently generally available, production-supported Veraxiv releases; their features, service commitments, and support must not be inferred from roadmap material or source modules. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.
+This repository documents the **self-hosted Open Core** development snapshot: a single operator can build and run the included stack locally, including its web app and read-only console. The included managed workflow targets a disposable PostgreSQL demonstration database. Both Community Open Core and Enterprise run strictly self-hosted inside your own infrastructure with zero vendor SaaS or telemetry. See [Editions and deployment options](docs/DEPLOYMENT-OPTIONS.md) for the current scope and limitations.
 
 ## What Veraxiv is for
 
@@ -80,7 +80,7 @@ For data structures and state transitions, read [System contracts](docs/01-syste
 Requirements: Docker Engine with the Compose plugin, Node.js 22.13 or newer, and OpenSSL. Keep installation state outside the source checkout.
 
 ```sh
-git clone https://github.com/franciscohumarang/veraxiv.git
+git clone https://github.com/veraxiv/veraxiv.git
 cd veraxiv
 mkdir -p "$HOME/.local/share"
 chmod 700 "$HOME/.local/share"

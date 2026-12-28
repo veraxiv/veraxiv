@@ -25,3 +25,4 @@ export function canonicalJson(value: unknown, depth = 0): string {
   }
   throw invalid();
 }
+

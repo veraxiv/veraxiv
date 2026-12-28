@@ -1,6 +1,8 @@
 //! Durable append-only receipt transparency log with signed checkpoints.
 pub mod recovery;
 pub mod security_catalog;
+#[cfg(test)]
+mod generic_tests;
 use veraxiv_crypto::signing::{ScopedSigner, validate_scoped_key};
 use chrono::{DateTime, SecondsFormat, Utc};
 use postgres::{Client, NoTls};
@@ -72,6 +74,7 @@ pub struct TransparencyLog {
     receipt_keys: Vec<TrustedKey>,
     checkpoint_signer: Box<dyn ScopedSigner>,
     p256_enabled: bool,
+    generic_v2: bool,
 }
 
 impl TransparencyLog {
@@ -85,6 +88,15 @@ impl TransparencyLog {
     }
     /// Explicit server-owned algorithm selection; legacy connect remains Ed25519 only.
     pub fn connect_scoped(dsn:String,identity:LogIdentity,receipt_keys:Vec<TrustedKey>,checkpoint_signer:Box<dyn ScopedSigner>,p256_enabled:bool)->Result<Self,Error> {
+        Self::connect_versioned_scoped(dsn, identity, receipt_keys, checkpoint_signer, p256_enabled, false)
+    }
+
+    /// Explicit generic-v2 trust purposes; the legacy constructor remains v1.
+    pub fn connect_generic_scoped(dsn:String,identity:LogIdentity,receipt_keys:Vec<TrustedKey>,checkpoint_signer:Box<dyn ScopedSigner>,p256_enabled:bool)->Result<Self,Error> {
+        Self::connect_versioned_scoped(dsn, identity, receipt_keys, checkpoint_signer, p256_enabled, true)
+    }
+
+    fn connect_versioned_scoped(dsn:String,identity:LogIdentity,receipt_keys:Vec<TrustedKey>,checkpoint_signer:Box<dyn ScopedSigner>,p256_enabled:bool,generic_v2:bool)->Result<Self,Error> {
         let checkpoint_key = checkpoint_signer.trusted_key();
         if identity.tenant_id.is_empty()
             || identity.log_id.is_empty()
@@ -99,7 +111,7 @@ impl TransparencyLog {
             || receipt_keys.is_empty()
             || receipt_keys
                 .iter()
-                .any(|key| key.tenant_id != identity.tenant_id || key.kind != "execution-receipt")
+                .any(|key| key.tenant_id != identity.tenant_id || key.kind != if generic_v2 {"generic-receipt-disclosure"} else {"execution-receipt"})
             || validate_history(&receipt_keys).is_err()
             || validate_scoped_key(checkpoint_key,p256_enabled).is_err()
             || receipt_keys.iter().any(|key|validate_scoped_key(key,p256_enabled).is_err() || key.key_id==checkpoint_key.key_id || key.public_key==checkpoint_key.public_key)
@@ -112,7 +124,38 @@ impl TransparencyLog {
             receipt_keys,
             checkpoint_signer,
             p256_enabled,
+            generic_v2,
         })
+    }
+
+    /// Persist a real pre-append checkpoint, including an empty-tree baseline.
+    /// Shares the append transaction lock; it cannot invent a prior leaf.
+    pub fn snapshot_generic(&self, now: DateTime<Utc>) -> Result<Vec<u8>, Error> {
+        if !self.generic_v2 { return Err(Error::Invalid); }
+        let now = DateTime::from_timestamp_millis(now.timestamp_millis()).ok_or(Error::Invalid)?;
+        let mut client = Client::connect(&self.dsn, NoTls).map_err(|_| Error::Storage)?;
+        let mut tx = client.transaction().map_err(|_| Error::Storage)?;
+        tx.query_one("SELECT set_config('veraxiv.tenant_id',$1,true)", &[&self.identity.tenant_id]).map_err(|_| Error::Storage)?;
+        tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", &[&format!("{}:{}", self.identity.tenant_id,self.identity.log_id)]).map_err(|_| Error::Storage)?;
+        tx.execute("INSERT INTO vrx_log.logs(tenant_id,log_id) VALUES($1,$2) ON CONFLICT DO NOTHING", &[&self.identity.tenant_id,&self.identity.log_id]).map_err(|_| Error::Storage)?;
+        let rows = tx.query("SELECT envelope FROM vrx_log.entries WHERE tenant_id=$1 AND log_id=$2 ORDER BY tree_size", &[&self.identity.tenant_id,&self.identity.log_id]).map_err(|_| Error::Storage)?;
+        if rows.len() > 1_000_000 { return Err(Error::Storage); }
+        let hashes = rows.iter().map(|row| leaf_hash(&row.get::<_,Vec<u8>>(0))).collect::<Vec<_>>();
+        let size = i64::try_from(hashes.len()).map_err(|_| Error::Storage)?;
+        let root = root_hash_text(&root_hash(&hashes));
+        let existing = tx.query_opt("SELECT root_hash,envelope FROM vrx_log.checkpoints WHERE tenant_id=$1 AND log_id=$2 AND tree_size=$3", &[&self.identity.tenant_id,&self.identity.log_id,&size]).map_err(|_| Error::Storage)?;
+        let envelope = if let Some(row) = existing {
+            if row.get::<_,String>(0) != root { return Err(Error::Conflict); }
+            row.get::<_,Vec<u8>>(1)
+        } else {
+            let envelope = self.checkpoint(size as u64, &root_hash(&hashes), now)?;
+            tx.execute("INSERT INTO vrx_log.checkpoints(tenant_id,log_id,tree_size,root_hash,envelope) VALUES($1,$2,$3,$4,$5)", &[&self.identity.tenant_id,&self.identity.log_id,&size,&root,&envelope]).map_err(|_| Error::Storage)?;
+            envelope
+        };
+        let value = parse(&envelope).map_err(|_| Error::Invalid)?;
+        if value["payload"]["schema_version"] != "2.0" || value["payload"]["log_id"] != self.identity.log_id { return Err(Error::Conflict); }
+        tx.commit().map_err(|_| Error::Storage)?;
+        Ok(envelope)
     }
 
     pub fn append(
@@ -131,21 +174,26 @@ impl TransparencyLog {
             .get("tenant_id")
             .and_then(Value::as_str)
             .ok_or(Error::Invalid)?;
-        let receipt_id = payload
-            .get("receipt_id")
-            .and_then(Value::as_str)
-            .ok_or(Error::Invalid)?;
+        let receipt_id = if self.generic_v2 {
+            let action = payload.get("action_id").and_then(Value::as_str).ok_or(Error::Invalid)?;
+            format!("v2:{}", raw_digest(action.as_bytes()).trim_start_matches("sha256:"))
+        } else {
+            payload.get("receipt_id").and_then(Value::as_str).ok_or(Error::Invalid)?.to_string()
+        };
         if tenant != self.identity.tenant_id {
             return Err(Error::UntrustedReceipt);
         }
-        verify_envelope(
+        if self.generic_v2 {
+            veraxiv_crypto::v2::verify_envelope(signed_receipt,"generic-receipt-disclosure",&self.identity.tenant_id,&self.receipt_keys,self.p256_enabled)
+                .map_err(|_| Error::UntrustedReceipt)?;
+        } else { verify_envelope(
             signed_receipt,
             "execution-receipt",
             &self.identity.tenant_id,
             &self.receipt_keys,
             self.p256_enabled,
         )
-        .map_err(|_| Error::UntrustedReceipt)?;
+        .map_err(|_| Error::UntrustedReceipt)?; }
         let canonical = canonicalize_value(&envelope).map_err(|_| Error::Invalid)?;
         let receipt_digest = raw_digest(&canonical);
         let leaf = leaf_hash(&canonical);
@@ -165,6 +213,18 @@ impl TransparencyLog {
         )
         .map_err(|_| Error::Storage)?;
         tx.execute("INSERT INTO vrx_log.logs(tenant_id,log_id) VALUES($1,$2) ON CONFLICT(tenant_id,log_id) DO NOTHING", &[&self.identity.tenant_id,&self.identity.log_id]).map_err(|_| Error::Storage)?;
+        if self.generic_v2 {
+            let previous = i64::try_from(previous_tree_size).map_err(|_| Error::Invalid)?;
+            let prior = tx.query_opt("SELECT envelope FROM vrx_log.checkpoints WHERE tenant_id=$1 AND log_id=$2 AND tree_size=$3", &[&self.identity.tenant_id,&self.identity.log_id,&previous]).map_err(|_| Error::Storage)?.ok_or(Error::Invalid)?;
+            let prior_bytes: Vec<u8> = prior.get(0);
+            let prior_value = parse(&prior_bytes).map_err(|_| Error::Invalid)?;
+            let issued = payload["issued_at"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).ok_or(Error::Invalid)?;
+            let prior_issued = prior_value["payload"]["issued_at"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).ok_or(Error::Invalid)?;
+            if prior_value["payload"]["schema_version"] != "2.0"
+                || payload["checkpoint_digest"] != raw_digest(&prior_bytes)
+                || prior_value["payload"]["log_id"] != self.identity.log_id
+                || issued < prior_issued || issued > now { return Err(Error::Invalid); }
+        }
         let existing = tx.query_opt("SELECT tree_size,receipt_digest,envelope FROM vrx_log.entries WHERE tenant_id=$1 AND log_id=$2 AND receipt_id=$3", &[&self.identity.tenant_id,&self.identity.log_id,&receipt_id]).map_err(|_| Error::Storage)?;
         let (idempotent_replay, old_size) = if let Some(row) = existing {
             let old_envelope: Vec<u8> = row.get(2);
@@ -189,13 +249,17 @@ impl TransparencyLog {
         let hashes: Vec<[u8; 32]> = leaves.iter().map(|value| leaf_hash(value)).collect();
         let root = root_hash(&hashes);
         let size = hashes.len() as u64;
-        let checkpoint = self.checkpoint(size, &root, now)?;
-        tx.execute("INSERT INTO vrx_log.checkpoints(tenant_id,log_id,tree_size,root_hash,envelope) VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,log_id,tree_size) DO NOTHING", &[&self.identity.tenant_id,&self.identity.log_id,&(size as i64),&root_hash_text(&root),&checkpoint]).map_err(|_| Error::Storage)?;
-        let checkpoint_row = tx.query_one("SELECT root_hash,envelope FROM vrx_log.checkpoints WHERE tenant_id=$1 AND log_id=$2 AND tree_size=$3", &[&self.identity.tenant_id,&self.identity.log_id,&(size as i64)]).map_err(|_| Error::Storage)?;
-        if checkpoint_row.get::<_, String>(0) != root_hash_text(&root) {
-            return Err(Error::Conflict);
-        }
-        let checkpoint: Vec<u8> = checkpoint_row.get(1);
+        let existing_checkpoint = tx.query_opt("SELECT root_hash,envelope FROM vrx_log.checkpoints WHERE tenant_id=$1 AND log_id=$2 AND tree_size=$3", &[&self.identity.tenant_id,&self.identity.log_id,&(size as i64)]).map_err(|_| Error::Storage)?;
+        let checkpoint = if let Some(row) = existing_checkpoint {
+            if row.get::<_,String>(0)!=root_hash_text(&root){return Err(Error::Conflict);}
+            row.get::<_,Vec<u8>>(1)
+        } else {
+            let bytes=self.checkpoint(size,&root,now)?;
+            tx.execute("INSERT INTO vrx_log.checkpoints(tenant_id,log_id,tree_size,root_hash,envelope) VALUES($1,$2,$3,$4,$5)", &[&self.identity.tenant_id,&self.identity.log_id,&(size as i64),&root_hash_text(&root),&bytes]).map_err(|_|Error::Storage)?;
+            bytes
+        };
+        let checkpoint_value=parse(&checkpoint).map_err(|_|Error::Invalid)?;
+        if checkpoint_value["payload"]["schema_version"]!=if self.generic_v2 {"2.0"}else{"1.0"}{return Err(Error::Conflict);}
         let index = leaves
             .iter()
             .position(|value| *value == canonical)
@@ -238,11 +302,12 @@ impl TransparencyLog {
             Algorithm::Ed25519 => "Ed25519",
             Algorithm::P256 => "P256",
         };
-        let payload = json!({"schema_version":"1.0","kind":"log-checkpoint","tenant_id":self.identity.tenant_id,"issuer":self.identity.issuer,"key_id":self.identity.key_id,"algorithm":algorithm,"issued_at":instant,"timestamp":instant,"log_id":self.identity.log_id,"tree_size":size,"root_hash":root_hash_text(root)});
+        let payload = if self.generic_v2 {
+            json!({"schema_version":"2.0","kind":"log-checkpoint","tenant_id":self.identity.tenant_id,"issuer":self.identity.issuer,"key_id":self.identity.key_id,"algorithm":algorithm,"issued_at":instant,"log_id":self.identity.log_id,"tree_size":size,"root_hash":root_hash_text(root)})
+        } else { json!({"schema_version":"1.0","kind":"log-checkpoint","tenant_id":self.identity.tenant_id,"issuer":self.identity.issuer,"key_id":self.identity.key_id,"algorithm":algorithm,"issued_at":instant,"timestamp":instant,"log_id":self.identity.log_id,"tree_size":size,"root_hash":root_hash_text(root)}) };
         let bytes = canonicalize_value(&payload).map_err(|_| Error::Invalid)?;
-        self.checkpoint_signer
-            .sign(&bytes, now)
-            .map_err(|_| Error::Signing)
+        if self.generic_v2 { self.checkpoint_signer.sign_v2(&bytes, now).map_err(|_| Error::Signing) }
+        else { self.checkpoint_signer.sign(&bytes, now).map_err(|_| Error::Signing) }
     }
 }
 
@@ -260,6 +325,7 @@ fn node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     h.finalize().into()
 }
 fn root_hash(values: &[[u8; 32]]) -> [u8; 32] {
+    if values.is_empty() { return Sha256::digest(b"").into(); }
     if values.len() == 1 {
         return values[0];
     }
@@ -577,6 +643,29 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn consistency_refuses_truncation_reordering_rollback_and_divergent_history() {
+        let leaves: Vec<[u8; 32]> = (0..9).map(|i| leaf_hash(&[i])).collect();
+        let old_size = 5;
+        let old_root = root_hash(&leaves[..old_size]);
+        let new_root = root_hash(&leaves);
+        let proof = consistency_path(&leaves, old_size).unwrap();
+        assert!(verify_consistency(old_size, leaves.len(), old_root, new_root, &proof));
+        assert!(!proof.is_empty());
+        assert!(!verify_consistency(old_size, leaves.len(), old_root, new_root, &proof[..proof.len()-1]));
+        let mut reordered = leaves.clone();
+        reordered.swap(0, 1);
+        assert!(!verify_consistency(old_size, leaves.len(), old_root, root_hash(&reordered), &proof));
+        assert!(!verify_consistency(leaves.len(), old_size, new_root, old_root, &proof));
+        let mut fork = leaves.clone();
+        fork[2] = leaf_hash(b"different history");
+        let fork_proof = consistency_path(&fork, old_size).unwrap();
+        assert!(!verify_consistency(old_size, fork.len(), old_root, root_hash(&fork), &fork_proof));
+        // A proof establishes consistency only relative to the supplied prior
+        // root. Detecting an isolated alternate history requires a retained or
+        // independently compared checkpoint; signatures alone do not do that.
+        assert!(verify_consistency(old_size, fork.len(), root_hash(&fork[..old_size]), root_hash(&fork), &fork_proof));
     }
     #[test]
     fn identical_tree_requires_empty_consistency_proof() {
