@@ -1,0 +1,13 @@
+{
+  "task_id": "LOCAL-EXAMPLE-001",
+  "document": {
+    "purpose": "Remove row 1 from the disposable local database example.",
+    "target": "disposable-postgres",
+    "accepted_conditions": [
+      "Only row 1 in tenant-local may be removed.",
+      "Row 2 in tenant-other must remain unchanged.",
+      "Row 3 in tenant-local must remain unchanged.",
+      "The final target state must be read and recorded."
+    ]
+  }
+}

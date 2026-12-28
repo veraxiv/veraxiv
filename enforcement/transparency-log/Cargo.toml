@@ -1,0 +1,24 @@
+[package]
+name = "veraxiv-transparency-log"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+acceptance = []
+aws-kms = ["dep:veraxiv-local-policy-signer", "veraxiv-local-policy-signer/aws-kms"]
+
+[dependencies]
+veraxiv-local-policy-signer = { path = "../../services/control/signer", optional = true }
+chrono = { version = "=0.4.45", features = ["serde"] }
+ed25519-dalek = "=2.2.0"
+libc = "=0.2.190"
+postgres = { version = "=0.19.14", features = ["with-chrono-0_4"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+sha2 = "=0.10.9"
+veraxiv-contracts = { path = "../../packages/contracts/generated/rust" }
+veraxiv-crypto = { path = "../crypto" }
+
+[dev-dependencies]
+p256 = { version = "=0.13.2", features = ["ecdsa"] }

@@ -1,0 +1,70 @@
+# Optional LOCAL_ONLY summaries. Models must already exist; no pull, enrollment,
+# qualification, credential or issuer signing key is supplied by this overlay.
+services:
+  advisory-layout:
+    profiles: [local-advisory]
+    image: veraxiv-decision-worker:0.1.0-local
+    build: {context: ../.., dockerfile: integrations/Dockerfile.isolated, args: {MODULE: decision, BINARY: ./cmd/veraxiv-decision-worker}}
+    user: "0:0"
+    command: [initialize, /states/advisory, "21036", "21036", "0700", /sockets/advisory, "21036", "21038", "0710", /models/ollama, "21035", "21035", "0700"]
+    volumes: ["advisory-state:/states/advisory", "advisory-sockets:/sockets/advisory", "${VERAXIV_ADVISORY_MODEL_DIRECTORY:?supply preloaded private Ollama models}:/models/ollama"]
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+
+  advisory-model:
+    profiles: [local-advisory]
+    image: ${VERAXIV_ADVISORY_OLLAMA_IMAGE:?supply reviewed digest-pinned Ollama serve image}
+    user: "21035:21035"
+    command: [serve]
+    environment: {OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_MODELS: /models, OLLAMA_NO_CLOUD: "1", HOME: /home/ollama}
+    volumes: ["${VERAXIV_ADVISORY_MODEL_DIRECTORY:?supply preloaded private Ollama models}:/models:ro"]
+    depends_on:
+      advisory-layout: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=128m", "/home/ollama:rw,noexec,nosuid,size=16m,uid=21035,gid=21035,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  advisory-worker:
+    profiles: [local-advisory]
+    image: veraxiv-decision-worker:0.1.0-local
+    build: {context: ../.., dockerfile: integrations/Dockerfile.isolated, args: {MODULE: decision, BINARY: ./cmd/veraxiv-decision-worker}}
+    user: "21036:21036"
+    group_add: ["21010", "21038"]
+    environment: {VERAXIV_RUNTIME_MODE: LOCAL_SANDBOX}
+    volumes:
+      - ${VERAXIV_ADVISORY_CONFIGURATION_DIRECTORY:?supply private advisory configuration}:/run/secrets:ro
+      - ${VERAXIV_ADVISORY_ASSERTION_DIRECTORY:?supply fresh original read and ack proofs}:/run/assertions:ro
+      - advisory-state:/var/lib/veraxiv/service
+      - advisory-sockets:/run/advisory-worker
+      - identity-workload-sockets:/run/identity-workload:ro
+    depends_on:
+      identity: {condition: service_healthy}
+      advisory-layout: {condition: service_completed_successfully}
+      advisory-model: {condition: service_started}
+    network_mode: service:advisory-model
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  control:
+    group_add: ["21010", "21011", "21038"]
+    environment:
+      VERAXIV_ADVISORY_ENABLED: "true"
+      VERAXIV_ADVISORY_CONFIG: /run/advisory-control/service.json
+      VERAXIV_ADVISORY_QUERY_BIN: /usr/local/bin/veraxiv-advisory-query
+    volumes:
+      - advisory-sockets:/run/advisory-worker:ro
+      - ${VERAXIV_ADVISORY_CONTROL_DIRECTORY:?supply control-owned non-secret advisory configuration}:/run/advisory-control:ro
+
+volumes:
+  advisory-state:
+  advisory-sockets:

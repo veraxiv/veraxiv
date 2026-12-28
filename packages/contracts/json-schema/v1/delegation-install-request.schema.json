@@ -1,0 +1,34 @@
+{
+  "$id": "veraxiv://schemas/delegation-install-request/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "idempotency_key": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "object": {
+      "oneOf": [
+        {
+          "$ref": "veraxiv://schemas/delegation-root-authority/1.0"
+        },
+        {
+          "$ref": "veraxiv://schemas/delegation-agent-ceiling/1.0"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "idempotency_key",
+    "object",
+    "schema_version"
+  ],
+  "title": "delegation-install-request",
+  "type": "object"
+}

@@ -1,0 +1,34 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {AdvisoryEvidenceService} from '../dist/advisory-evidence.js';
+import {digestValue} from '../dist/decision-inventory.js';
+const dir=mkdtempSync(join(tmpdir(),'veraxiv-review-test-')),old=process.env.VERAXIV_EVIDENCE_REVIEW_CONFIG;
+const config={schema_version:'1.0',tenant_id:'tenant-a',profile_id:'review',provider_id:'jev',provider_model:'jev-1.13.0',provider_version:'jev-1.13.0',socket_path:'/run/review/evaluator.sock',peer_uid:21003,socket_gid:21043};
+writeFileSync(join(dir,'config.json'),JSON.stringify(config),{mode:0o600});process.env.VERAXIV_EVIDENCE_REVIEW_CONFIG=join(dir,'config.json');
+after(()=>{rmSync(dir,{recursive:true,force:true});if(old===undefined)delete process.env.VERAXIV_EVIDENCE_REVIEW_CONFIG;else process.env.VERAXIV_EVIDENCE_REVIEW_CONFIG=old;});
+const actor={tenantId:'tenant-a',principalId:'reader',roles:new Set(['console_reader'])},d=`sha256:${'a'.repeat(64)}`,w=`sha256:${'b'.repeat(64)}`;
+function fixture(change=()=>{}){
+ const state={action:{actionId:'action-a',actionDigest:d,version:1,decision:'ALLOW',execution:'EXECUTED',reconciliation:'VERIFIED',receiptStatus:'ISSUED',logStatus:'COMMITTED',reasonCodes:['POLICY_MATCH']},context:{actionDigest:d,decisionDigest:d,verification:'SIGNATURES_ROOT_AND_BINDINGS_VERIFIED',activePolicyMatches:true,evidence:[{payload:{evidence_id:'e-a',content_digest:d,secret:'DO_NOT_DISCLOSE'}}]},privacy:{maximumMode:'FULL_CLOUD',fullCloudConsentId:'consent-a',policyDigest:d},enabled:true};
+ const operations={action:async()=>({...state.action}),reviewContext:async()=>structuredClone(state.context),evidence:async()=>state.records??[]};
+ const runtime={inventory:async()=>({profiles:[{profile:{...config,category:'DECISION_MODEL'},profileChanged:false,revision:1,desired:{facts:{witness_digest:w,configuration:{enabled:state.enabled,model:{privacy_mode:'FULL_CLOUD',contract_id:'advisory_evidence_support',contract_version:1}}}}}]})};
+ let calls=0,source;
+ const transport=async(_,frame)=>{calls++;source=JSON.parse(frame);const result={schema_version:'1.0',tenant_id:'tenant-a',kind:'ADVISORY_EVIDENCE_UNVERIFIED',authorization:'NONE',source_digest:source.input_digest,probabilities:{supported:.03,contradicted:.96,sufficient:.6},provider_id:'jev',provider_model:'jev-1.13.0',provider_version:'jev-1.13.0',configuration_revision:1,configuration_witness_digest:w,created_at:new Date().toISOString()};change(state,result);return Buffer.from(JSON.stringify(result));};
+ return {state,service:new AdvisoryEvidenceService(operations,runtime,{get:async()=>state.privacy},transport),calls:()=>calls,source:()=>source};
+}
+const run=f=>f.service.review(actor,'action-a','The action never executed.',1,d);
+test('real source projection is authenticated, bounded and excludes unselected payloads',async()=>{const f=fixture(),r=await run(f);assert.equal(r.outcome,'CONTRADICTION_LIKELY');assert.equal(r.authorization,'NONE');assert.equal(r.source_digest,digestValue(f.source().input));assert.match(r.source_evidence[0],/EXECUTED/);assert.doesNotMatch(JSON.stringify(f.source()),/DO_NOT_DISCLOSE|secret/);});
+test('reader role is mandatory',async()=>{const f=fixture();await assert.rejects(f.service.review({...actor,roles:new Set()},'action-a','claim',1,d),{message:'FORBIDDEN'});assert.equal(f.calls(),0);});
+test('wrong tenant private configuration prevents egress',async()=>{const f=fixture();await assert.rejects(f.service.review({...actor,tenantId:'tenant-b'},'action-a','claim',1,d),{message:'ADVISORY_UNAVAILABLE'});assert.equal(f.calls(),0);});
+test('stale action version prevents egress',async()=>{const f=fixture();await assert.rejects(f.service.review(actor,'action-a','claim',2,d),{message:'ADVISORY_SOURCE_CHANGED'});assert.equal(f.calls(),0);});
+test('disabled provider prevents egress',async()=>{const f=fixture();f.state.enabled=false;await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});assert.equal(f.calls(),0);});
+test('redacted/local privacy refuses this full-text contract',async()=>{for(const mode of ['REDACTED_CLOUD','LOCAL_ONLY']){const f=fixture();f.state.privacy.maximumMode=mode;await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});assert.equal(f.calls(),0);}});
+test('action mutation during inference discards result',async()=>{const f=fixture(s=>s.action.version++);await assert.rejects(run(f),{message:'ADVISORY_SOURCE_CHANGED'});});
+test('signed evidence mutation during inference discards result',async()=>{const f=fixture(s=>s.context.evidence=[]);await assert.rejects(run(f),{message:'ADVISORY_SOURCE_CHANGED'});});
+test('provider disable during inference discards result',async()=>{const f=fixture(s=>s.enabled=false);await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});});
+test('provider result cannot substitute permission or another source',async()=>{for(const mutation of [r=>r.authorization='ALLOW',r=>r.source_digest=w,r=>r.probabilities.supported=1.1,r=>r.configuration_revision=2]){const f=fixture((_,r)=>mutation(r));await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});}});
+test('conflicting high judgments remain uncertain',async()=>{const f=fixture((_,r)=>{r.probabilities.supported=.95;r.probabilities.contradicted=.95;});assert.equal((await run(f)).outcome,'NEEDS_REVIEW');});
+test('completed action requires the exact independently verified receipt before egress',async()=>{const f=fixture();f.state.action.sourceReceiptId='receipt-a';f.state.action.sourceReceiptDigest=d;f.state.records=[];await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});assert.equal(f.calls(),0);});
+test('unverified historical receipt is not substituted for current review authority',async()=>{const f=fixture();f.state.action.sourceReceiptId='receipt-a';f.state.action.sourceReceiptDigest=d;f.state.records=[{receiptId:'receipt-a',actionId:'action-a',actionDigest:d,receiptDigest:d,status:'INCOMPLETE'}];await assert.rejects(run(f),{message:'ADVISORY_UNAVAILABLE'});assert.equal(f.calls(),0);});

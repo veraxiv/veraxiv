@@ -1,0 +1,67 @@
+{
+  "$id": "veraxiv://schemas/decision-response/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "action_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "state": {
+          "$ref": "veraxiv://schemas/action-state/1.0"
+        },
+        "status": {
+          "const": "PENDING"
+        }
+      },
+      "required": [
+        "action_id",
+        "schema_version",
+        "state",
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "action_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "veraxiv://schemas/policy-decision-envelope/1.0"
+        },
+        "schema_version": {
+          "const": "1.0"
+        },
+        "state": {
+          "$ref": "veraxiv://schemas/action-state/1.0"
+        },
+        "status": {
+          "const": "DECIDED"
+        }
+      },
+      "required": [
+        "action_id",
+        "decision",
+        "schema_version",
+        "state",
+        "status"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "decision-response"
+}

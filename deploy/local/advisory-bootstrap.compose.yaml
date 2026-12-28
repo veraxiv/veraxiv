@@ -1,0 +1,123 @@
+# Opt-in locally provisioned Qwen summaries. Preloaded model required; no pull.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_ADVISORY_WORKER: qwen3-0.6b
+      VERAXIV_LOCAL_RUNTIME_PROFILE_SOURCE: /run/operator-advisory/catalog.json
+      VERAXIV_LOCAL_RUNTIME_WORKLOAD_UIDS: "21003,21036"
+    volumes:
+      - ${VERAXIV_ADVISORY_OPERATOR_DIRECTORY:?supply private local advisory catalog}:/run/operator-advisory:ro
+      - local-advisory-configuration:/run/local-advisory-config
+      - local-advisory-issuer-sockets:/run/local-advisory-issuer
+
+  local-advisory-provision:
+    profiles: [local-advisory]
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21001:21001"
+    group_add: ["21000"]
+    command: [provision-advisory-worker]
+    environment: {VERAXIV_LOCAL_BOOTSTRAP: development-only}
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin:ro
+    depends_on:
+      local-workload-provision: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  local-advisory-issuer:
+    profiles: [local-advisory]
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21008:21008"
+    group_add: ["21042"]
+    command: [serve-advisory-issuer]
+    environment: {VERAXIV_LOCAL_BOOTSTRAP: development-only}
+    volumes:
+      - local-workload-issuer:/run/local-workload:ro
+      - local-advisory-issuer-sockets:/run/local-advisory-issuer
+    depends_on:
+      local-advisory-provision: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  advisory-layout:
+    profiles: [local-advisory]
+    image: veraxiv-decision-worker:0.1.0-local
+    user: "0:0"
+    command: [initialize, /states/advisory, "21036", "21036", "0700", /sockets/advisory, "21036", "21038", "0710"]
+    volumes: ["advisory-state:/states/advisory", "advisory-sockets:/sockets/advisory"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  advisory-model:
+    profiles: [local-advisory]
+    image: ${VERAXIV_ADVISORY_OLLAMA_IMAGE:?supply reviewed digest-pinned Ollama image}
+    user: "21035:21035"
+    command: [serve]
+    environment: {OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_MODELS: /models/models, OLLAMA_NO_CLOUD: "1", HOME: /home/ollama}
+    volumes: ["advisory-models:/models:ro"]
+    depends_on:
+      advisory-layout: {condition: service_completed_successfully}
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=128m", "/home/ollama:rw,noexec,nosuid,size=16m,uid=21035,gid=21035,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  advisory-worker:
+    profiles: [local-advisory]
+    image: veraxiv-decision-worker:0.1.0-local
+    user: "21036:21036"
+    group_add: ["21010", "21038", "21042"]
+    environment: {VERAXIV_RUNTIME_MODE: LOCAL_SANDBOX}
+    volumes:
+      - local-advisory-configuration:/run/secrets:ro
+      - local-advisory-issuer-sockets:/run/local-advisory-issuer:ro
+      - advisory-state:/var/lib/veraxiv/service
+      - advisory-sockets:/run/advisory-worker
+      - identity-workload-sockets:/run/identity-workload:ro
+    depends_on:
+      identity: {condition: service_healthy}
+      local-advisory-issuer: {condition: service_started}
+      advisory-model: {condition: service_started}
+    network_mode: service:advisory-model
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  control:
+    group_add: ["21038"]
+    environment:
+      VERAXIV_RUNTIME_CONFIGURATION_ENABLED: "true"
+      VERAXIV_RUNTIME_PROFILE_CONFIG: /run/control-config/runtime-profiles.json
+      VERAXIV_RUNTIME_CONFIGURATION_TRUST_CONFIG: /run/control-config/runtime-configuration-trust.json
+      VERAXIV_RUNTIME_CONFIGURATION_REQUEST_BIN: /usr/local/bin/veraxiv-runtime-configuration-request
+      VERAXIV_RUNTIME_CONFIGURATION_CHECK_BIN: /usr/local/bin/veraxiv-runtime-configuration-check
+      VERAXIV_ADVISORY_ENABLED: "true"
+      VERAXIV_ADVISORY_CONFIG: /run/control-config/local-advisory.json
+      VERAXIV_ADVISORY_QUERY_BIN: /usr/local/bin/veraxiv-advisory-query
+    volumes:
+      - advisory-sockets:/run/advisory-worker:ro
+
+volumes:
+  local-advisory-configuration:
+  local-advisory-issuer-sockets:
+  advisory-state:
+  advisory-sockets:
+  advisory-models:
+    external: true
+    name: ${VERAXIV_ADVISORY_MODEL_VOLUME:?supply dedicated preloaded model volume}

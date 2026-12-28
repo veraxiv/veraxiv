@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {TeamsDeliveryWorker} from '../dist/teams-delivery-worker.js';
+function fixture(options={}){
+ const trace=[],claims={nonce:'immutable-context'},lease={tenantId:'tenant',jobId:'job',claims};
+ const store={claim:async()=>{trace.push('claim');return options.idle?null:lease;},begin:async input=>{trace.push('begin');assert.equal(Object.isFrozen(input),true);assert.equal(Object.isFrozen(input.claims),true);if(options.beginThrow)throw Error();return options.begin??true;},finish:async(input,result)=>{trace.push(['finish',result]);assert.equal(input.claims.nonce,'immutable-context');if(options.finishThrow)throw Error();}};
+ const preparation={prepare:async input=>{trace.push('prepare');if(options.prepareThrow)throw Error();if(options.mutate)claims.nonce='changed';return {send:async current=>{trace.push('send');assert.equal(current.nonce,'immutable-context');if(options.sendThrow)throw Error();return options.result??{status:'SENT',conversationId:'conversation',messageId:'message',approvalAuthority:'NONE'};},dispose:()=>trace.push('dispose')};}};
+ return {worker:new TeamsDeliveryWorker(store,preparation),trace};
+}
+test('no leased candidate performs no preparation or outbound operation',async()=>{const {worker,trace}=fixture({idle:true});assert.equal(await worker.deliver('tenant','job'),'IDLE');assert.deepEqual(trace,['claim']);});
+test('native preparation refusal leaves the predispatch lease deferred',async()=>{const {worker,trace}=fixture({prepareThrow:true});assert.equal(await worker.deliver('tenant','job'),'DEFERRED');assert.deepEqual(trace,['claim','prepare']);});
+test('both rejected and uncertain begin commit dispose credentials without sending',async()=>{for(const options of [{begin:false},{beginThrow:true}]){const {worker,trace}=fixture(options);assert.equal(await worker.deliver('tenant','job'),'DEFERRED');assert.deepEqual(trace,['claim','prepare','begin','dispose']);}});
+test('successful delivery commits admission before its sole send and disposes credentials',async()=>{const {worker,trace}=fixture();assert.equal(await worker.deliver('tenant','job'),'SENT');assert.deepEqual(trace.map(x=>Array.isArray(x)?x[0]:x),['claim','prepare','begin','send','finish','dispose']);assert.equal(trace[4][1].approvalAuthority,'NONE');});
+test('outbound exception records terminal unknown without retry',async()=>{const {worker,trace}=fixture({sendThrow:true});assert.equal(await worker.deliver('tenant','job'),'OUTCOME_UNKNOWN');assert.deepEqual(trace[4],['finish',{status:'OUTCOME_UNKNOWN',approvalAuthority:'NONE'}]);assert.equal(trace.filter(v=>v==='send').length,1);assert.equal(trace.at(-1),'dispose');});
+test('a lost finish commit reports unknown without resending',async()=>{const {worker,trace}=fixture({finishThrow:true});assert.equal(await worker.deliver('tenant','job'),'OUTCOME_UNKNOWN');assert.equal(trace.filter(v=>v==='send').length,1);assert.equal(trace.at(-1),'dispose');});
+test('a definite provider refusal remains rejected and has no approval authority',async()=>{const {worker,trace}=fixture({result:{status:'REJECTED',approvalAuthority:'NONE'}});assert.equal(await worker.deliver('tenant','job'),'REJECTED');assert.equal(trace.filter(v=>v==='send').length,1);assert.equal(trace.at(-1),'dispose');});
+test('mutating the original claimed object cannot change the committed or sent context',async()=>{const {worker}=fixture({mutate:true});assert.equal(await worker.deliver('tenant','job'),'SENT');});
+test('worker serialization cannot expose its private repository or preparation',()=>{const {worker}=fixture();assert.deepEqual(JSON.parse(JSON.stringify(worker)),{});});

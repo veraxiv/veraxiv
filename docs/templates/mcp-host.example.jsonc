@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "veraxiv": {
+      "command": "/absolute/path/to/node",
+      "args": [
+        "/absolute/path/to/veraxiv/tools/distribution/veraxiv.mjs",
+        "mcp",
+        "--state",
+        "/absolute/private/path/veraxiv-mcp"
+      ]
+    }
+  }
+}

@@ -1,0 +1,46 @@
+# Optional LOCAL_SANDBOX runtime only. Combine with base, runtime-configuration
+# and slack-reader overlays. Existing private config/credential volumes and
+# original-MFA channel activation are required. No provider keys are created.
+services:
+  slack-delivery-worker:
+    image: veraxiv-slack-delivery:s38-assigned
+    profiles: [slack-delivery]
+    user: "21059:21059"
+    group_add: ["21000", "21060", "21010", "21011"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: {soft: 0, hard: 0}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    command: ["--watch", "10"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    networks: [slack-delivery-egress]
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - slack-reader-configuration:/run/slack-reader-config:ro
+      - local-slack-issuer-sockets:/run/local-slack-issuer:ro
+      - identity-workload-sockets:/run/identity-workload:ro
+      - gateway-workload-sockets:/run/gateway-workload:ro
+      - slack-delivery-private-config:/run/slack-delivery-config:ro
+      - slack-delivery-private-credentials:/run/slack-credentials:ro
+    depends_on:
+      database: {condition: service_healthy}
+      identity: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+      local-slack-reader-provision: {condition: service_completed_successfully}
+      local-slack-reader-issuer: {condition: service_started}
+volumes:
+  slack-delivery-private-config:
+    external: true
+    name: ${VERAXIV_SLACK_DELIVERY_CONFIG_VOLUME:?supply an existing UID21059 owner-private local delivery config volume}
+  slack-delivery-private-credentials:
+    external: true
+    name: ${VERAXIV_SLACK_DELIVERY_CREDENTIALS_VOLUME:?supply an existing UID21059 owner-private Slack credential volume}
+networks:
+  # Separate outbound network, not a destination-host allowlist. Deployments
+  # needing enforced egress restrictions must provision them separately.
+  slack-delivery-egress:
+    internal: false

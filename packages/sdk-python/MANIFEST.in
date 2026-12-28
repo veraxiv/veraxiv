@@ -1,0 +1,4 @@
+include README.md LICENSE
+recursive-include veraxiv *.py *.json
+recursive-include tests *.py *.json
+global-exclude __pycache__ *.py[cod]

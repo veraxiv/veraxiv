@@ -1,0 +1,14 @@
+# Explicit local callback configuration only. No App install, reviewer mapping,
+# public ingress/tunnel, provider send or approval is created by this overlay.
+services:
+  control:
+    image: veraxiv-control:s38-assigned
+    environment:
+      VERAXIV_APPROVAL_CHANNEL_CONFIG: /run/approval-callback/profile.json
+    volumes:
+      - type: bind
+        source: ${VERAXIV_APPROVAL_CALLBACK_DIRECTORY:?supply an owner-private callback configuration directory}
+        target: /run/approval-callback
+        read_only: true
+        bind:
+          create_host_path: false

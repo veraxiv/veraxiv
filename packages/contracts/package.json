@@ -1,0 +1,8 @@
+{
+  "name": "@veraxiv/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Initial unfrozen Veraxiv schema catalog; runtime bindings pending",
+  "scripts": {"check:schemas": "node tools/validate.cjs --compile"},
+  "devDependencies": {"ajv": "8.20.0", "ajv-formats": "2.1.1"}
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@veraxiv/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Veraxiv TypeScript client SDK; unpublished development package",
+  "type": "commonjs",
+  "main": "dist/sdk-typescript/src/index.js",
+  "types": "dist/sdk-typescript/src/index.d.ts",
+  "files": ["dist/"],
+  "bin": { "veraxiv": "bin/veraxiv.cjs" },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

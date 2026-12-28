@@ -1,0 +1,11 @@
+{
+  "profile": "RFC8785-Veraxiv-v1",
+  "provenance": "Expected bytes independently checked by ECMAScript JSON.stringify; UTF-16 ordering per RFC8785 section 3.2.3. These are synthetic conformance inputs, not authority records.",
+  "vectors": [
+    {"input": "{\"z\":-0.0,\"a\":[0.000001,0.0000001,333333333.33333329]}", "canonical": "{\"a\":[0.000001,1e-7,333333333.3333333],\"z\":0}"},
+    {"input": "{\"\\ue000\":1,\"😀\":2,\"a\":\"é\"}", "canonical": "{\"a\":\"é\",\"😀\":2,\"\":1}"},
+    {"input": "{\"b\":\"\\u000f\\n\\\"\\\\/\",\"a\":[true,null,false]}", "canonical": "{\"a\":[true,null,false],\"b\":\"\\u000f\\n\\\"\\\\/\"}"},
+    {"input": "{\"a\":9007199254740991,\"b\":1e-27,\"c\":4.50}", "canonical": "{\"a\":9007199254740991,\"b\":1e-27,\"c\":4.5}"},
+    {"input": "{\"a\":\"é\",\"b\":\"é\"}", "canonical": "{\"a\":\"é\",\"b\":\"é\"}"}
+  ]
+}

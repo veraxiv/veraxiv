@@ -1,0 +1,14 @@
+[package]
+name = "veraxiv-sdk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "default-tls", "json"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+zeroize = "=1.9.1"
+veraxiv-contracts = { path = "../contracts/generated/rust" }
+veraxiv-crypto = { path = "../../enforcement/crypto" }

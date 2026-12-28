@@ -1,0 +1,23 @@
+{
+  "name": "@veraxiv/control-plane",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "test": "npm run build && node --test --test-reporter=tap test/policy-lifecycle.test.mjs test/operations.test.mjs test/oidc-authenticator.test.mjs test/oidc-browser-auth.test.mjs test/decision-inventory.test.mjs test/decision-evaluation.test.mjs test/decision-verification.test.mjs test/scim.test.mjs test/saml-console-auth.test.mjs test/action-evaluation-route.test.mjs test/incident-export.test.mjs test/observability.test.mjs test/telemetry.test.mjs test/privacy-settings.test.mjs test/fleet-policy.test.mjs test/approval-integrations.test.mjs test/approval-integrations-http.test.mjs",
+    "test:postgres": "node --test --test-reporter=tap test/postgres.test.mjs test/oidc-postgres.test.mjs test/decision-inventory-postgres.test.mjs test/scim-postgres.test.mjs test/privacy-postgres.test.mjs test/approval-integrations-postgres.test.mjs",
+    "test:signer": "node --test --test-reporter=tap test/rust-signer.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "6.0.2"
+  },
+  "dependencies": {
+    "@node-saml/node-saml": "5.1.0",
+    "@types/pg": "8.23.1",
+    "jose": "6.2.12",
+    "pg": "8.23.1"
+  }
+}

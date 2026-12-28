@@ -1,0 +1,236 @@
+{
+  "$id": "veraxiv://schemas/execution-record/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "action_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "action_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "actual_capability": {
+      "enum": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ],
+      "type": "string"
+    },
+    "adapter_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "adapter_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "claim_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "completed_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "decision_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "decision_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "execution_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "execution_status": {
+      "enum": [
+        "NOT_STARTED",
+        "CLAIMED",
+        "DISPATCHING",
+        "IN_PROGRESS",
+        "EXECUTED",
+        "EXECUTION_FAILED",
+        "OUTCOME_UNKNOWN"
+      ],
+      "type": "string"
+    },
+    "idempotency_key": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "post_state": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "pre_state": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "raw_result_evidence": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "id"
+      ],
+      "type": "object"
+    },
+    "reason_codes": {
+      "items": {
+        "enum": [
+          "IDENTITY_UNVERIFIED",
+          "AGENT_REVOKED",
+          "DELEGATION_MISSING",
+          "DELEGATION_EXPIRED",
+          "DELEGATION_SCOPE_VIOLATION",
+          "DELEGATION_DEPTH_EXCEEDED",
+          "POLICY_DENIED",
+          "POLICY_UNAVAILABLE",
+          "POLICY_INVALID",
+          "EVIDENCE_MISSING",
+          "EVIDENCE_STALE",
+          "SIGNAL_REQUIRED",
+          "SIGNAL_UNAVAILABLE",
+          "SIGNAL_DISAGREEMENT",
+          "APPROVAL_REQUIRED",
+          "APPROVAL_EXPIRED",
+          "APPROVAL_DENIED",
+          "ACTION_CHANGED",
+          "ARTIFACT_MISMATCH",
+          "RESOURCE_CHANGED",
+          "EXECUTION_FAILED",
+          "RECONCILIATION_FAILED",
+          "DRIFT_DETECTED",
+          "SIGNATURE_INVALID",
+          "REPLAY_DETECTED",
+          "SECRET_SOURCE_ACCESSED",
+          "SECRET_RELEASE_CLAIMED",
+          "SECRET_DELIVERY_NOT_ATTESTED"
+        ],
+        "type": "string"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "reconciliation_status": {
+      "enum": [
+        "NOT_STARTED",
+        "IN_PROGRESS",
+        "VERIFIED",
+        "DRIFT_DETECTED",
+        "RECONCILIATION_FAILED",
+        "INDETERMINATE"
+      ],
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "started_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "target_operation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action_digest",
+    "action_id",
+    "actual_capability",
+    "adapter_id",
+    "adapter_version",
+    "claim_id",
+    "decision_digest",
+    "decision_id",
+    "execution_id",
+    "execution_status",
+    "idempotency_key",
+    "reason_codes",
+    "reconciliation_status",
+    "schema_version",
+    "tenant_id"
+  ],
+  "title": "execution-record",
+  "type": "object"
+}

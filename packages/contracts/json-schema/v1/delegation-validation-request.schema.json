@@ -1,0 +1,31 @@
+{
+  "$id": "veraxiv://schemas/delegation-validation-request/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "expected_state_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "facts": {
+      "$ref": "veraxiv://schemas/delegation-action-facts/1.0"
+    },
+    "leaf_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "facts",
+    "leaf_id",
+    "schema_version"
+  ],
+  "title": "delegation-validation-request",
+  "type": "object"
+}

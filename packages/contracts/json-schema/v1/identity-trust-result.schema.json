@@ -1,0 +1,18 @@
+{
+  "$id": "veraxiv://schemas/identity-trust-result/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "revision": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "revision"
+  ],
+  "title": "identity-trust-result",
+  "type": "object"
+}

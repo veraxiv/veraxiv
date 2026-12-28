@@ -1,0 +1,110 @@
+{
+  "$id": "veraxiv://schemas/key-history/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "issuer": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "keys": {
+      "items": {
+        "additionalProperties": false,
+        "maxProperties": 256,
+        "properties": {
+          "algorithm": {
+            "enum": [
+              "Ed25519",
+              "P256"
+            ],
+            "type": "string"
+          },
+          "entire_history_invalid": {
+            "type": "boolean"
+          },
+          "invalid_from": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "key_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "not_before": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "public_key": {
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "retired_at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "algorithm",
+          "entire_history_invalid",
+          "key_id",
+          "not_after",
+          "not_before",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "type": "array"
+    },
+    "purpose": {
+      "enum": [
+        "action-intent",
+        "delegation-grant",
+        "policy-bundle",
+        "policy-activation",
+        "policy-decision",
+        "decision-evaluation",
+        "approval-record",
+        "execution-authorization",
+        "execution-admission",
+        "evidence-record",
+        "execution-receipt",
+        "log-checkpoint"
+      ],
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "issuer",
+    "keys",
+    "purpose",
+    "schema_version",
+    "tenant_id"
+  ],
+  "title": "key-history",
+  "type": "object"
+}

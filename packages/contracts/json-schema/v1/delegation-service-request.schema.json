@@ -1,0 +1,175 @@
+{
+  "$id": "veraxiv://schemas/delegation-service-request/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-create-request/1.0"
+        },
+        "operation": {
+          "const": "create"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-import-request/1.0"
+        },
+        "operation": {
+          "const": "import"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-revoke-request/1.0"
+        },
+        "operation": {
+          "const": "revoke"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-inspect-request/1.0"
+        },
+        "operation": {
+          "const": "inspect"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-validation-request/1.0"
+        },
+        "operation": {
+          "const": "validate"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-install-request/1.0"
+        },
+        "operation": {
+          "const": "install"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-admin-revoke-request/1.0"
+        },
+        "operation": {
+          "const": "admin-revoke"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "body": {
+          "$ref": "veraxiv://schemas/delegation-trust-request/1.0"
+        },
+        "operation": {
+          "const": "refresh-trust"
+        },
+        "schema_version": {
+          "const": "1.0"
+        }
+      },
+      "required": [
+        "body",
+        "operation",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "delegation-service-request"
+}

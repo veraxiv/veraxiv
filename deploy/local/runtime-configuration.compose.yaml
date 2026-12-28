@@ -1,0 +1,16 @@
+# Optional desired configuration UI. Existing databases require explicit 041
+# migration; this overlay never resets data, enrolls workers or supplies secrets.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_RUNTIME_PROFILE_SOURCE: /run/operator-runtime-profiles/catalog.json
+      VERAXIV_LOCAL_RUNTIME_WORKLOAD_UIDS: ${VERAXIV_LOCAL_RUNTIME_WORKLOAD_UIDS:-}
+    volumes:
+      - ${VERAXIV_RUNTIME_PROFILE_SOURCE_DIRECTORY:?supply a private operator runtime catalog directory}:/run/operator-runtime-profiles:ro
+  control:
+    environment:
+      VERAXIV_RUNTIME_CONFIGURATION_ENABLED: "true"
+      VERAXIV_RUNTIME_PROFILE_CONFIG: /run/control-config/runtime-profiles.json
+      VERAXIV_RUNTIME_CONFIGURATION_TRUST_CONFIG: /run/control-config/runtime-configuration-trust.json
+      VERAXIV_RUNTIME_CONFIGURATION_REQUEST_BIN: /usr/local/bin/veraxiv-runtime-configuration-request
+      VERAXIV_RUNTIME_CONFIGURATION_CHECK_BIN: /usr/local/bin/veraxiv-runtime-configuration-check

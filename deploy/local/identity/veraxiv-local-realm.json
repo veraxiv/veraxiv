@@ -1,0 +1,78 @@
+{
+  "realm": "veraxiv-local",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "browserFlow": "veraxiv-local-mfa",
+  "authenticationFlows": [{
+    "id": "31469477-c593-41af-b358-dc3b0b516999",
+    "alias": "veraxiv-local-mfa", "description": "Local password and mandatory OTP; no cookie-only execution",
+    "providerId": "basic-flow", "topLevel": true, "builtIn": false,
+    "authenticationExecutions": [
+      {"authenticator": "auth-username-password-form", "authenticatorConfig": "veraxiv-local-password-reference", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false},
+      {"authenticator": "auth-otp-form", "authenticatorConfig": "veraxiv-local-otp-reference", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false, "userSetupAllowed": true}
+    ]
+  }],
+  "authenticatorConfig": [
+    {"alias": "veraxiv-local-password-reference", "config": {"default.reference.value": "pwd", "default.reference.maxAge": "300"}},
+    {"alias": "veraxiv-local-otp-reference", "config": {"default.reference.value": "otp", "default.reference.maxAge": "300"}}
+  ],
+  "clients": [
+    {
+      "clientId": "veraxiv-console",
+      "name": "Veraxiv local console",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${VERAXIV_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["${VERAXIV_CONTROL_REDIRECT_URI}", "${VERAXIV_APPROVAL_REDIRECT_URI}", "${VERAXIV_SQL_REVIEW_REDIRECT_URI}", "${VERAXIV_REGISTRY_REDIRECT_URI}", "${VERAXIV_INVITATION_REVIEW_REDIRECT_URI}", "${VERAXIV_INVITATION_ACCEPT_REDIRECT_URI}", "${VERAXIV_OWNERSHIP_REVIEW_REDIRECT_URI}", "${VERAXIV_OWNERSHIP_ACCEPT_REDIRECT_URI}", "${VERAXIV_ONBOARDING_REDIRECT_URI}"],
+      "webOrigins": ["${VERAXIV_WEB_ORIGIN}"],
+      "protocolMappers": [
+        {"name": "veraxiv-completed-methods", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "config": {"id.token.claim": "true", "access.token.claim": "true"}},
+        {"name": "veraxiv-achieved-context", "protocol": "openid-connect", "protocolMapper": "oidc-acr-mapper", "config": {"id.token.claim": "true", "access.token.claim": "true"}}
+      ],
+      "attributes": {
+        "access.token.lifespan": "300",
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${VERAXIV_WEB_ORIGIN}/*"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "a818a25b-6cda-4e91-9071-7fa1d02a9f01",
+      "username": "${VERAXIV_LOCAL_CONSOLE_USERNAME}",
+      "enabled": true,
+      "emailVerified": true,
+      "requiredActions": ["CONFIGURE_TOTP"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${VERAXIV_LOCAL_CONSOLE_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "1c8349f7-9eb3-4c8c-a6c7-725340438343",
+      "username": "${VERAXIV_LOCAL_REVIEWER_USERNAME}",
+      "enabled": true,
+      "emailVerified": true,
+      "requiredActions": ["CONFIGURE_TOTP"],
+      "credentials": [{ "type": "password", "value": "${VERAXIV_LOCAL_REVIEWER_PASSWORD}", "temporary": false }]
+    },
+    {
+      "id": "87d6b0a4-df6a-4b72-93b4-cc43816b6c20",
+      "username": "${VERAXIV_LOCAL_PUBLISHER_USERNAME}",
+      "enabled": true,
+      "emailVerified": true,
+      "requiredActions": ["CONFIGURE_TOTP"],
+      "credentials": [{ "type": "password", "value": "${VERAXIV_LOCAL_PUBLISHER_PASSWORD}", "temporary": false }]
+    }
+  ]
+}

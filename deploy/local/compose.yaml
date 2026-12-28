@@ -1,0 +1,633 @@
+name: veraxiv-local
+
+services:
+  database:
+    image: veraxiv-postgres:17.6-local
+    build:
+      context: ../..
+      dockerfile: deploy/local/postgres/Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: veraxiv
+      PGHOST: /run/veraxiv-postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/local/.env}
+      VERAXIV_CONTROL_DB_PASSWORD: ${VERAXIV_CONTROL_DB_PASSWORD:?set VERAXIV_CONTROL_DB_PASSWORD in deploy/local/.env}
+      VERAXIV_SESSION_DB_PASSWORD: ${VERAXIV_SESSION_DB_PASSWORD:?set VERAXIV_SESSION_DB_PASSWORD in deploy/local/.env}
+      VERAXIV_OIDC_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+    ports:
+      - "127.0.0.1:${VERAXIV_DB_HOST_PORT:-55432}:5432"
+    group_add: ["21000"]
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - postgres-service-sockets:/run/veraxiv-postgres
+      - ../../enforcement/identity/migrations:/workspace/enforcement/identity/migrations:ro
+      - ../../enforcement/delegation/migrations:/workspace/enforcement/delegation/migrations:ro
+      - ../../enforcement/approval/migrations:/workspace/enforcement/approval/migrations:ro
+      - ../../enforcement/evidence/migrations:/workspace/enforcement/evidence/migrations:ro
+      - ../../enforcement/execution/migrations:/workspace/enforcement/execution/migrations:ro
+      - ../../enforcement/transparency-log/migrations:/workspace/enforcement/transparency-log/migrations:ro
+      - ../../services/control/migrations:/workspace/services/control/migrations:ro
+      - ./postgres-init/001-schema.sh:/docker-entrypoint-initdb.d/001-schema.sh:ro
+    networks: [database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(cat /proc/1/comm)" = postgres
+          && gosu postgres pg_isready -h /run/veraxiv-postgres -U postgres -d veraxiv
+          && gosu postgres psql -X -v ON_ERROR_STOP=1 -h /run/veraxiv-postgres -U postgres -d veraxiv -tAc "SELECT 1"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    depends_on:
+      postgres-socket-init:
+        condition: service_completed_successfully
+
+  postgres-socket-init:
+    image: veraxiv-postgres:17.6-local
+    build:
+      context: ../..
+      dockerfile: deploy/local/postgres/Dockerfile
+    user: "0:0"
+    command: ["/bin/sh", "-ec", "mkdir -p /run/veraxiv-postgres && chown postgres:veraxiv-services /run/veraxiv-postgres && chmod 0770 /run/veraxiv-postgres"]
+    restart: "no"
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+
+  control:
+    image: veraxiv-control:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: services/control/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    user: "${VERAXIV_LOCAL_UID:-1000}:${VERAXIV_LOCAL_GID:-1000}"
+    group_add: ["21010", "21011"]
+    environment:
+      NODE_ENV: development
+      VERAXIV_CONTROL_RUNTIME_MODE: LOCAL_SANDBOX
+      VERAXIV_DEFAULT_PROCESSING_MODE: ${VERAXIV_DEFAULT_PROCESSING_MODE:-FULL_CLOUD}
+      VERAXIV_CONTROL_DATABASE_URL: postgresql://vrx_control_runtime:${VERAXIV_CONTROL_DB_PASSWORD}@database:5432/veraxiv
+      VERAXIV_CONTROL_DATABASE_TLS: disable
+      VERAXIV_SESSION_DATABASE_URL: postgresql://vrx_control_session_runtime:${VERAXIV_SESSION_DB_PASSWORD}@database:5432/veraxiv
+      VERAXIV_SESSION_ENCRYPTION_KEY_FILE: /run/control-config/session-encryption.key
+      VERAXIV_APPROVAL_BROWSER_ENABLED: "true"
+      VERAXIV_REGISTRY_BROWSER_ENABLED: "true"
+      VERAXIV_CONSOLE_ACCESS_ENABLED: "true"
+      VERAXIV_CONSOLE_ACCESS_REQUEST_BIN: /usr/local/bin/veraxiv-console-access-request
+      VERAXIV_CONSOLE_ACCESS_CHECK_BIN: /usr/local/bin/veraxiv-console-access-check
+      VERAXIV_CONSOLE_ACCESS_TRUST_CONFIG: /run/control-config/console-access-trust.json
+      VERAXIV_REGISTRY_QUERY_BIN: /usr/local/bin/veraxiv-registry-query
+      VERAXIV_REGISTRY_PEER_UID: "21001"
+      VERAXIV_REGISTRY_SOCKET_GID: "21010"
+      VERAXIV_CONTROL_BIND_HOST: 0.0.0.0
+      VERAXIV_CONTROL_CONTAINER_NETWORK_MODE: isolated-bridge
+      VERAXIV_CONTROL_HOST_PUBLISHED_LOOPBACK: "true"
+      VERAXIV_CONTROL_PORT: "8080"
+      VERAXIV_CONTROL_OPA_BINARY: /usr/local/bin/opa
+      VERAXIV_CONTROL_OPA_VERSION: "1.12.2"
+      VERAXIV_CONTROL_SIGNER_BINARY: /usr/local/bin/veraxiv-local-policy-signer
+      VERAXIV_CONTROL_SIGNER_CONFIG: /run/control-config/policy-signer.json
+      VERAXIV_IDENTITY_WORKLOAD_SOCKET: /run/identity-workload/workload.sock
+      VERAXIV_IDENTITY_QUERY_BIN: /usr/local/bin/veraxiv-identity-query
+      VERAXIV_IDENTITY_PEER_UID: "21001"
+      VERAXIV_IDENTITY_SOCKET_GID: "21010"
+      VERAXIV_EVALUATION_GATEWAY_SOCKET: /run/gateway-workload/gateway.sock
+      VERAXIV_GATEWAY_QUERY_BIN: /usr/local/bin/veraxiv-gateway-query
+      VERAXIV_GATEWAY_PEER_UID: "21003"
+      VERAXIV_GATEWAY_SOCKET_GID: "21011"
+      VERAXIV_CONTRACT_VALIDATOR_BIN: /usr/local/bin/veraxiv-validate
+      VERAXIV_RECEIPT_VERIFY_BIN: /usr/local/bin/veraxiv-receipt-verify
+      VERAXIV_RECEIPT_TRUST_CONFIG: /run/control-config/receipt-trust.json
+      VERAXIV_CRYPTO_VERIFY_BIN: /usr/local/bin/veraxiv-verify
+      VERAXIV_REVIEW_CHECK_BIN: /usr/local/bin/veraxiv-review-check
+      VERAXIV_POSTGRES_REVIEW_BIN: /usr/local/bin/veraxiv-postgres-review
+      VERAXIV_APPROVAL_TRUST_CONFIG: /run/control-config/approval-trust.json
+      VERAXIV_OTEL_EXPORTER_OTLP_ENDPOINT: ${VERAXIV_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      VERAXIV_CONTROL_PUBLIC_ORIGIN: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}
+      VERAXIV_CONTROL_WEB_ORIGIN: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}
+      NODE_EXTRA_CA_CERTS: /run/secrets/local-idp-ca.crt
+      VERAXIV_OIDC_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+      VERAXIV_OIDC_AUDIENCE: veraxiv-console
+      VERAXIV_OIDC_JWKS_URI: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}/protocol/openid-connect/certs
+      VERAXIV_OIDC_AUTHORIZATION_ENDPOINT: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}/protocol/openid-connect/auth
+      VERAXIV_OIDC_TOKEN_ENDPOINT: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}/protocol/openid-connect/token
+      VERAXIV_OIDC_CLIENT_ID: veraxiv-console
+      VERAXIV_OIDC_CLIENT_SECRET: ${VERAXIV_OIDC_CLIENT_SECRET:?set an OIDC client secret in deploy/local/.env}
+      VERAXIV_OIDC_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/oidc/callback
+      VERAXIV_CONTROL_DATABASE_CA_FILE: ""
+    expose: ["8080"]
+    volumes:
+      - identity-workload-sockets:/run/identity-workload:ro
+      - gateway-workload-sockets:/run/gateway-workload:ro
+      - control-configuration:/run/control-config:ro
+      - type: bind
+        source: ./identity/identity.local.crt
+        target: /run/secrets/local-idp-ca.crt
+        read_only: true
+    depends_on:
+      local-identity-human-trust:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+      local-identity-bootstrap:
+        condition: service_completed_successfully
+      local-workload-provision:
+        condition: service_completed_successfully
+      local-delegation-provision:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+    networks: [database, auth, egress]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+
+  local-workload-init:
+    image: veraxiv-local-identity:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: deploy/local/identity/Dockerfile
+    user: "0:0"
+    command: ["initialize"]
+    restart: "no"
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+      VERAXIV_LOCAL_CONTROL_UID: ${VERAXIV_LOCAL_UID:-1000}
+      VERAXIV_LOCAL_CONTROL_GID: ${VERAXIV_LOCAL_GID:-1000}
+      VERAXIV_LOCAL_HUMAN_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+    volumes:
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin
+      - identity-workload-sockets:/run/identity-workload
+      - local-workload-issuer:/run/local-workload
+      - delegation-configuration:/run/delegation-config
+      - delegation-admin-sockets:/run/delegation-admin
+      - delegation-workload-sockets:/run/delegation-workload
+      - local-target-descriptor:/run/local-target
+      - control-configuration:/run/control-config
+      - gateway-configuration:/run/gateway-config
+      - gateway-workload-sockets:/run/gateway-workload
+      - runner-configuration:/run/runner-config
+      - runner-workload-sockets:/run/runner-workload
+      - receipt-configuration:/run/receipt-config
+      - log-configuration:/run/log-config
+      - log-workload-sockets:/run/log-workload
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+
+  identity:
+    image: veraxiv-local-identity:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: deploy/local/identity/Dockerfile
+    user: "21001:21001"
+    group_add: ["21000", "21010"]
+    command: ["serve"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin
+      - identity-workload-sockets:/run/identity-workload
+    depends_on:
+      database:
+        condition: service_healthy
+      local-workload-init:
+        condition: service_completed_successfully
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veraxiv-local-bootstrap", "ready"]
+      interval: 10s
+      timeout: 12s
+      retries: 6
+      start_period: 10s
+
+  local-workload-provision:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21001:21001"
+    group_add: ["21000"]
+    command: ["provision"]
+    restart: "no"
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin:ro
+    depends_on:
+      identity:
+        condition: service_healthy
+      local-identity-bootstrap:
+        condition: service_completed_successfully
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+
+  local-agent-cli:
+    image: veraxiv-local-identity:0.1.0-local
+    profiles: [tools]
+    user: "21008:21008"
+    command: ["assertion"]
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+      VERAXIV_LOCAL_CONTROL_HOST: localhost:${VERAXIV_WEB_HOST_PORT:-5173}
+    volumes:
+      - local-workload-issuer:/run/local-workload:ro
+      - local-target-descriptor:/run/local-target:ro
+    depends_on:
+      local-delegation-provision:
+        condition: service_completed_successfully
+      control:
+        condition: service_healthy
+    networks: [auth]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+
+  delegation:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21002:21002"
+    group_add: ["21000"]
+    command: ["serve-delegation"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - delegation-configuration:/run/delegation-config
+      - delegation-admin-sockets:/run/delegation-admin
+      - delegation-workload-sockets:/run/delegation-workload
+    depends_on:
+      local-workload-provision:
+        condition: service_completed_successfully
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veraxiv-local-bootstrap", "ready-delegation"]
+      interval: 10s
+      timeout: 12s
+      retries: 6
+      start_period: 10s
+
+  local-delegation-provision:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21002:21002"
+    group_add: ["21000", "21008"]
+    command: ["provision-delegation"]
+    restart: "no"
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - delegation-configuration:/run/delegation-config
+      - delegation-admin-sockets:/run/delegation-admin:ro
+      - local-target-descriptor:/run/local-target
+    depends_on:
+      delegation:
+        condition: service_healthy
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+
+  runner:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21004:21004"
+    group_add: ["21000", "21012"]
+    command: ["serve-runner"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - runner-configuration:/run/runner-config
+      - runner-workload-sockets:/run/runner-workload
+    depends_on:
+      local-delegation-provision:
+        condition: service_completed_successfully
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veraxiv-local-bootstrap", "ready-runner"]
+      interval: 10s
+      timeout: 12s
+      retries: 6
+      start_period: 10s
+
+  gateway:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21003:21003"
+    group_add: ["21000", "21011", "21012"]
+    command: ["serve-gateway"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - gateway-configuration:/run/gateway-config
+      - gateway-workload-sockets:/run/gateway-workload
+      - runner-workload-sockets:/run/runner-workload:ro
+    depends_on:
+      runner:
+        condition: service_healthy
+      local-human-trust:
+        condition: service_healthy
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m,mode=1777"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veraxiv-local-bootstrap", "ready-gateway"]
+      interval: 10s
+      timeout: 12s
+      retries: 6
+      start_period: 10s
+
+  local-human-trust:
+    image: veraxiv-control:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: services/control/Dockerfile
+      target: runtime
+    entrypoint: ["node", "/app/dist/local-human-trust.js"]
+    command: ["--watch"]
+    user: "21003:21003"
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+      VERAXIV_OIDC_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+      VERAXIV_LOCAL_HUMAN_TRUST_TTL_SECONDS: ${VERAXIV_LOCAL_HUMAN_TRUST_TTL_SECONDS:?set local trust freshness in .env}
+      NODE_EXTRA_CA_CERTS: /run/secrets/local-idp-ca.crt
+    volumes:
+      - gateway-configuration:/run/gateway-config
+      - ./identity/identity.local.crt:/run/secrets/local-idp-ca.crt:ro
+    depends_on:
+      local-workload-init:
+        condition: service_completed_successfully
+      caddy:
+        condition: service_healthy
+    networks: [auth]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "const f=require('node:fs');const p='/run/gateway-config/human-trust.json';const m=f.lstatSync(p);const s=JSON.parse(f.readFileSync(p,'utf8'));process.exit(m.isFile()&&m.uid===21003&&(m.mode&511)===384&&s.fresh_until>Date.now()/1000?0:1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  local-identity-human-trust:
+    image: veraxiv-control:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: services/control/Dockerfile
+      target: runtime
+    entrypoint: ["node", "/app/dist/local-human-trust.js"]
+    command: ["--watch", "--identity"]
+    user: "21001:21001"
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+      VERAXIV_OIDC_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+      VERAXIV_LOCAL_HUMAN_TRUST_TTL_SECONDS: ${VERAXIV_LOCAL_HUMAN_TRUST_TTL_SECONDS:?set local trust freshness in .env}
+      NODE_EXTRA_CA_CERTS: /run/secrets/local-idp-ca.crt
+    volumes:
+      - identity-configuration:/run/identity-config
+      - ./identity/identity.local.crt:/run/secrets/local-idp-ca.crt:ro
+    depends_on:
+      local-workload-init:
+        condition: service_completed_successfully
+      caddy:
+        condition: service_healthy
+    networks: [auth]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "const f=require('node:fs');const p='/run/identity-config/human-trust.json';const m=f.lstatSync(p);const s=JSON.parse(f.readFileSync(p,'utf8'));process.exit(m.isFile()&&m.uid===21001&&(m.mode&511)===384&&s.fresh_until>Date.now()/1000?0:1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  transparency-log:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21006:21006"
+    group_add: ["21000", "21013"]
+    command: ["serve-log"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - log-configuration:/run/log-config
+      - log-workload-sockets:/run/log-workload
+    depends_on:
+      local-delegation-provision:
+        condition: service_completed_successfully
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/veraxiv-local-bootstrap", "ready-log"]
+      interval: 10s
+      timeout: 12s
+      retries: 6
+      start_period: 10s
+
+  receipt-worker:
+    image: veraxiv-local-identity:0.1.0-local
+    user: "21005:21005"
+    group_add: ["21000", "21013"]
+    command: ["serve-receipts"]
+    restart: unless-stopped
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - receipt-configuration:/run/receipt-config
+      - log-workload-sockets:/run/log-workload:ro
+    depends_on:
+      transparency-log:
+        condition: service_healthy
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+
+  local-identity-bootstrap:
+    image: postgres:17.6-alpine3.22@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/local/.env}
+      VERAXIV_OIDC_ISSUER: ${VERAXIV_OIDC_ISSUER:-https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local}
+      VERAXIV_LOCAL_TARGET_PROFILE: conformance
+      VERAXIV_LOCAL_APPLICATION_SECRET_RESOURCE_ID: ""
+      VERAXIV_LOCAL_APPLICATION_SECRET_REVIEW_SCOPE: ""
+    command:
+      - /bin/sh
+      - -ec
+      - >-
+        until pg_isready -h database -U postgres -d veraxiv; do sleep 1; done;
+        psql -X -v ON_ERROR_STOP=1 -h database -U postgres -d veraxiv
+        -v local_issuer="$$VERAXIV_OIDC_ISSUER" -v local_target_profile="$$VERAXIV_LOCAL_TARGET_PROFILE"
+        -v local_application_secret_resource_id="$$VERAXIV_LOCAL_APPLICATION_SECRET_RESOURCE_ID"
+        -v local_application_secret_scope="$$VERAXIV_LOCAL_APPLICATION_SECRET_REVIEW_SCOPE" -f /bootstrap/bootstrap.sql
+    volumes:
+      - ./identity/bootstrap.sql:/bootstrap/bootstrap.sql:ro
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [database]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+
+  web:
+    image: veraxiv-web:0.1.0-local
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile.node
+    restart: unless-stopped
+    depends_on:
+      control:
+        condition: service_healthy
+    networks: [egress]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=128m"]
+
+  keycloak:
+    image: keycloak/keycloak:26.8.0-0@sha256:b0f60d489d51c5d113390bdf5461d4c06e6051be026c05549f2e1e10ec352bcc
+    command: ["start-dev", "--import-realm", "--http-enabled=true", "--proxy-headers=xforwarded", "--hostname=https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}"]
+    restart: unless-stopped
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${VERAXIV_LOCAL_IDP_ADMIN_USERNAME:?set a local-only Keycloak admin username}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${VERAXIV_LOCAL_IDP_ADMIN_PASSWORD:?set a random local-only Keycloak admin password}
+      VERAXIV_OIDC_CLIENT_SECRET: ${VERAXIV_OIDC_CLIENT_SECRET:?set a random local-only OIDC client secret}
+      VERAXIV_LOCAL_CONSOLE_USERNAME: ${VERAXIV_LOCAL_CONSOLE_USERNAME:?set a local-only console username}
+      VERAXIV_LOCAL_CONSOLE_PASSWORD: ${VERAXIV_LOCAL_CONSOLE_PASSWORD:?set a random local-only console password}
+      VERAXIV_LOCAL_REVIEWER_USERNAME: ${VERAXIV_LOCAL_REVIEWER_USERNAME:?set a separate local policy reviewer username}
+      VERAXIV_LOCAL_REVIEWER_PASSWORD: ${VERAXIV_LOCAL_REVIEWER_PASSWORD:?set a random local reviewer password}
+      VERAXIV_LOCAL_PUBLISHER_USERNAME: ${VERAXIV_LOCAL_PUBLISHER_USERNAME:?set a separate local policy publisher username}
+      VERAXIV_LOCAL_PUBLISHER_PASSWORD: ${VERAXIV_LOCAL_PUBLISHER_PASSWORD:?set a random local publisher password}
+      VERAXIV_CONTROL_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/oidc/callback
+      VERAXIV_APPROVAL_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/approval/callback
+      VERAXIV_SQL_REVIEW_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/sql-review/callback
+      VERAXIV_REGISTRY_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/registry/callback
+      VERAXIV_INVITATION_REVIEW_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/invitations/review-callback
+      VERAXIV_INVITATION_ACCEPT_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/invitations/accept-callback
+      VERAXIV_OWNERSHIP_REVIEW_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/ownership/review-callback
+      VERAXIV_OWNERSHIP_ACCEPT_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/ownership/accept-callback
+      VERAXIV_ONBOARDING_REDIRECT_URI: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}/auth/onboarding/callback
+      VERAXIV_WEB_ORIGIN: http://localhost:${VERAXIV_WEB_HOST_PORT:-5173}
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./identity/veraxiv-local-realm.json:/opt/keycloak/data/import/veraxiv-local-realm.json:ro
+    networks: [auth]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # start-dev performs Quarkus augmentation under /opt/keycloak/lib.
+    # This is the bundled local-only IdP; hosted identity is operator supplied.
+    read_only: false
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=256m"]
+
+  caddy:
+    image: veraxiv-local-proxy:2.11.4
+    build:
+      context: ../..
+      dockerfile: deploy/local/identity/Caddy.Dockerfile
+    restart: unless-stopped
+    user: "${VERAXIV_LOCAL_UID:-1000}:${VERAXIV_LOCAL_GID:-1000}"
+    environment:
+      HOME: /tmp
+      XDG_CONFIG_HOME: /config
+      XDG_DATA_HOME: /data
+      VERAXIV_IDP_HOST_PORT: ${VERAXIV_IDP_HOST_PORT:-8443}
+    ports:
+      - "127.0.0.1:${VERAXIV_WEB_HOST_PORT:-5173}:5173"
+      - "127.0.0.1:${VERAXIV_IDP_HOST_PORT:-8443}:${VERAXIV_IDP_HOST_PORT:-8443}"
+    depends_on:
+      keycloak:
+        condition: service_started
+    volumes:
+      - ./identity/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./identity/identity.local.crt:/run/secrets/identity.crt:ro
+      - ./identity/identity.local.key:/run/secrets/identity.key:ro
+    networks:
+      auth:
+        aliases: [identity.localhost]
+      egress: {}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=8m"
+      - "/config:rw,noexec,nosuid,size=8m,uid=${VERAXIV_LOCAL_UID:-1000},gid=${VERAXIV_LOCAL_GID:-1000},mode=0700"
+      - "/data:rw,noexec,nosuid,size=32m,uid=${VERAXIV_LOCAL_UID:-1000},gid=${VERAXIV_LOCAL_GID:-1000},mode=0700"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://identity.localhost:${VERAXIV_IDP_HOST_PORT:-8443}/realms/veraxiv-local/.well-known/openid-configuration"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+networks:
+  database:
+    internal: true
+  auth:
+    internal: true
+  egress:
+    driver: bridge
+
+volumes:
+  database-data:
+  postgres-service-sockets:
+  identity-configuration:
+  identity-admin-sockets:
+  identity-workload-sockets:
+  local-workload-issuer:
+  delegation-configuration:
+  delegation-admin-sockets:
+  delegation-workload-sockets:
+  local-target-descriptor:
+  control-configuration:
+  gateway-configuration:
+  gateway-workload-sockets:
+  runner-configuration:
+  runner-workload-sockets:
+  receipt-configuration:
+  log-configuration:
+  log-workload-sockets:
+  keycloak-data:

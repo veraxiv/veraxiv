@@ -1,0 +1,46 @@
+# Optional LOCAL_SANDBOX runtime only. Combine with base, runtime-configuration
+# and teams-reader overlays. Existing private config/credential volumes and
+# original-MFA channel activation are required. No provider keys are created.
+services:
+  teams-delivery-worker:
+    image: veraxiv-teams-delivery:s38-teams-delivery
+    profiles: [teams-delivery]
+    user: "21062:21062"
+    group_add: ["21000", "21063", "21010", "21011"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: {soft: 0, hard: 0}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    command: ["--watch", "10"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    networks: [teams-delivery-egress]
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - teams-reader-configuration:/run/teams-reader-config:ro
+      - local-teams-issuer-sockets:/run/local-teams-issuer:ro
+      - identity-workload-sockets:/run/identity-workload:ro
+      - gateway-workload-sockets:/run/gateway-workload:ro
+      - teams-delivery-private-config:/run/teams-delivery-config:ro
+      - teams-delivery-private-credentials:/run/teams-credentials:ro
+    depends_on:
+      database: {condition: service_healthy}
+      identity: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+      local-teams-reader-provision: {condition: service_completed_successfully}
+      local-teams-reader-issuer: {condition: service_started}
+volumes:
+  teams-delivery-private-config:
+    external: true
+    name: ${VERAXIV_TEAMS_DELIVERY_CONFIG_VOLUME:?supply an existing UID21062 owner-private local delivery config volume}
+  teams-delivery-private-credentials:
+    external: true
+    name: ${VERAXIV_TEAMS_DELIVERY_CREDENTIALS_VOLUME:?supply an existing UID21062 owner-private Teams credential volume}
+networks:
+  # Separate outbound network, not a destination-host allowlist. Deployments
+  # needing enforced egress restrictions must provision them separately.
+  teams-delivery-egress:
+    internal: false

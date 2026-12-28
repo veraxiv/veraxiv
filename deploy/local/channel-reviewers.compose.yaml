@@ -1,0 +1,52 @@
+# Explicit LOCAL_SANDBOX reviewer administration. Apply after runtime/slack
+# overlays. Existing databases require reviewed migrations 100 and 101 first;
+# this file never resets a database, grants a role, installs a provider or sends.
+x-reviewer-native: &reviewer-native
+  image: veraxiv-local-identity:s38-reviewer-admin
+services:
+  web:
+    image: veraxiv-web:s38-reviewer-admin
+  local-workload-init:
+    <<: *reviewer-native
+    environment:
+      VERAXIV_LOCAL_CHANNEL_REVIEWERS: "1"
+  identity:
+    <<: *reviewer-native
+  local-workload-provision:
+    <<: *reviewer-native
+  delegation:
+    <<: *reviewer-native
+  local-delegation-provision:
+    <<: *reviewer-native
+  local-agent-cli:
+    <<: *reviewer-native
+  gateway:
+    <<: *reviewer-native
+  runner:
+    <<: *reviewer-native
+  receipt-worker:
+    <<: *reviewer-native
+  transparency-log:
+    <<: *reviewer-native
+  local-slack-reader-provision:
+    <<: *reviewer-native
+  local-slack-reader-issuer:
+    <<: *reviewer-native
+  local-slack-installation:
+    <<: *reviewer-native
+  control:
+    image: veraxiv-control:s38-reviewer-admin
+    environment:
+      VERAXIV_CHANNEL_REVIEWERS_ENABLED: "true"
+      VERAXIV_CHANNEL_REVIEWER_REQUEST_BIN: /usr/local/bin/veraxiv-channel-reviewer-request
+      VERAXIV_CHANNEL_REVIEWER_CHECK_BIN: /usr/local/bin/veraxiv-channel-reviewer-check
+      VERAXIV_CHANNEL_REVIEWER_TRUST_CONFIG: /run/control-config/channel-reviewers-trust.json
+  local-human-trust:
+    image: veraxiv-control:s38-reviewer-admin
+  local-identity-human-trust:
+    image: veraxiv-control:s38-reviewer-admin
+  slack-reader-probe:
+    image: veraxiv-control:s38-reviewer-admin
+  slack-delivery-worker:
+    image: veraxiv-slack-delivery:s38-reviewer-admin
+    profiles: [slack-delivery]

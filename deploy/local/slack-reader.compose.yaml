@@ -1,0 +1,100 @@
+# Explicit grantless original local channel-reader identity only. Combine with
+# compose.yaml and runtime-configuration.compose.yaml plus an installed catalog.
+# No provider credentials, desired enable, scheduler or sender starts here.
+x-slack-reader-native: &slack-reader-native
+  image: veraxiv-local-identity:s38-reader
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  network_mode: none
+  ulimits:
+    core: {soft: 0, hard: 0}
+  environment: &slack-reader-environment
+    VERAXIV_LOCAL_BOOTSTRAP: development-only
+    VERAXIV_RUNTIME_MODE: LOCAL_SANDBOX
+    VERAXIV_LOCAL_SLACK_READER: slack-review-1.0
+services:
+  database:
+    image: veraxiv-postgres:s38-slack-peer
+  postgres-socket-init:
+    image: veraxiv-postgres:s38-slack-peer
+  web:
+    image: veraxiv-web:s38-history
+  control:
+    image: veraxiv-control:s38-assigned
+  local-human-trust:
+    image: veraxiv-control:s38-assigned
+  local-identity-human-trust:
+    image: veraxiv-control:s38-assigned
+  local-workload-init:
+    image: veraxiv-local-identity:s38-reader
+    environment:
+      <<: *slack-reader-environment
+      VERAXIV_LOCAL_RUNTIME_WORKLOAD_UIDS: "21059"
+    volumes:
+      - slack-reader-configuration:/run/slack-reader-config
+      - local-slack-issuer-sockets:/run/local-slack-issuer
+  identity:
+    image: veraxiv-local-identity:s38-reader
+  local-workload-provision:
+    image: veraxiv-local-identity:s38-reader
+  delegation:
+    image: veraxiv-local-identity:s38-reader
+  local-delegation-provision:
+    image: veraxiv-local-identity:s38-reader
+  local-agent-cli:
+    image: veraxiv-local-identity:s38-reader
+  gateway:
+    image: veraxiv-local-identity:s38-reader
+    depends_on:
+      local-slack-reader-provision: {condition: service_completed_successfully}
+  runner:
+    image: veraxiv-local-identity:s38-reader
+  receipt-worker:
+    image: veraxiv-local-identity:s38-reader
+  transparency-log:
+    image: veraxiv-local-identity:s38-reader
+  local-slack-reader-provision:
+    <<: *slack-reader-native
+    user: "21001:21001"
+    group_add: ["21000"]
+    command: [provision-slack-reader]
+    restart: "no"
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - identity-configuration:/run/identity-config
+      - identity-admin-sockets:/run/identity-admin:ro
+    depends_on:
+      local-workload-provision: {condition: service_completed_successfully}
+  local-slack-reader-issuer:
+    <<: *slack-reader-native
+    user: "21008:21008"
+    group_add: ["21060"]
+    command: [serve-slack-reader-issuer]
+    restart: unless-stopped
+    volumes:
+      - local-workload-issuer:/run/local-workload:ro
+      - local-slack-issuer-sockets:/run/local-slack-issuer
+    depends_on:
+      local-slack-reader-provision: {condition: service_completed_successfully}
+  slack-reader-probe:
+    image: veraxiv-control:s38-assigned
+    entrypoint: ["/usr/local/bin/veraxiv-runtime-configuration-query"]
+    command: []
+    profiles: [slack-reader-tools]
+    user: "21059:21059"
+    group_add: ["21060", "21010", "21011"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: {soft: 0, hard: 0}
+    volumes:
+      - slack-reader-configuration:/run/slack-reader-config:ro
+      - local-slack-issuer-sockets:/run/local-slack-issuer:ro
+      - identity-workload-sockets:/run/identity-workload:ro
+      - gateway-workload-sockets:/run/gateway-workload:ro
+volumes:
+  slack-reader-configuration: {}
+  local-slack-issuer-sockets: {}

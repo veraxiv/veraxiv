@@ -1,0 +1,41 @@
+# Optional initial public metadata only. Combine with base, runtime-configuration
+# and teams-reader overlays. Never supplies provider credentials or activation.
+services:
+  database:
+    image: veraxiv-postgres:s38-teams-ledger
+  postgres-socket-init:
+    image: veraxiv-postgres:s38-teams-ledger
+  local-workload-init:
+    image: veraxiv-local-identity:s38-teams-delivery
+    environment:
+      VERAXIV_LOCAL_TEAMS_INSTALLATION_FILE: /run/operator-teams-installation/installation.json
+    volumes:
+      - ${VERAXIV_TEAMS_INSTALLATION_DIRECTORY:?supply an owner-private public metadata directory}:/run/operator-teams-installation:ro
+      - teams-installation-configuration:/run/teams-installation-config
+  local-teams-installation:
+    image: veraxiv-local-identity:s38-teams-delivery
+    user: "21064:21064"
+    group_add: ["21000"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    restart: "no"
+    ulimits:
+      core: {soft: 0, hard: 0}
+    environment:
+      VERAXIV_LOCAL_BOOTSTRAP: development-only
+      VERAXIV_RUNTIME_MODE: LOCAL_SANDBOX
+      VERAXIV_LOCAL_TEAMS_READER: teams-review-1.0
+    command: [provision-teams-installation]
+    volumes:
+      - postgres-service-sockets:/run/veraxiv-postgres:ro
+      - teams-installation-configuration:/run/teams-installation-config:ro
+    depends_on:
+      database: {condition: service_healthy}
+      local-teams-reader-provision: {condition: service_completed_successfully}
+  gateway:
+    depends_on:
+      local-teams-installation: {condition: service_completed_successfully}
+volumes:
+  teams-installation-configuration:

@@ -1,0 +1,47 @@
+# Explicit local operator profile. Generated local configuration stays private.
+services:
+  identity-admin:
+    profiles: [administration]
+    image: veraxiv-registry-admin:0.1.0
+    build:
+      context: ../..
+      dockerfile: enforcement/Dockerfile
+      args: {CRATE: identity, BINARY: veraxiv-registry-admin}
+    entrypoint: ["/usr/local/bin/veraxiv-service"]
+    command: ["/run/identity-config/operator.json","enroll"]
+    user: "21001:21001"
+    volumes:
+      - identity-configuration:/run/identity-config:ro
+      - identity-admin-sockets:/run/identity-admin:ro
+    depends_on:
+      identity: {condition: service_started}
+    stdin_open: true
+    tty: false
+    restart: "no"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  delegation-admin:
+    profiles: [administration]
+    image: veraxiv-registry-admin:0.1.0
+    build:
+      context: ../..
+      dockerfile: enforcement/Dockerfile
+      args: {CRATE: identity, BINARY: veraxiv-registry-admin}
+    entrypoint: ["/usr/local/bin/veraxiv-service"]
+    command: ["/run/delegation-config/operator.json","install"]
+    user: "21002:21002"
+    volumes:
+      - delegation-configuration:/run/delegation-config:ro
+      - delegation-admin-sockets:/run/delegation-admin:ro
+    depends_on:
+      delegation: {condition: service_started}
+    stdin_open: true
+    tty: false
+    restart: "no"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]

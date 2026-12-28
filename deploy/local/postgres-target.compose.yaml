@@ -1,0 +1,56 @@
+# Opt-in disposable database target. Use a separate Compose project/volumes;
+# the bootstrap refuses a scope change on existing conformance authority.
+services:
+  local-workload-init:
+    environment:
+      VERAXIV_LOCAL_TARGET_PROFILE: postgres-disposable
+      VERAXIV_LOCAL_SQL_REVIEW_ENABLED: ${VERAXIV_SQL_REVIEW_BROWSER_ENABLED:-false}
+  local-identity-bootstrap:
+    environment:
+      VERAXIV_LOCAL_TARGET_PROFILE: postgres-disposable
+  control:
+    environment:
+      VERAXIV_SQL_REVIEW_BROWSER_ENABLED: ${VERAXIV_SQL_REVIEW_BROWSER_ENABLED:-false}
+  target-socket-init:
+    image: veraxiv-postgres:17.6-local
+    user: "0:0"
+    command: ["/bin/sh", "-ec", "mkdir -p /run/target-postgres && chown postgres:veraxiv-services /run/target-postgres && chmod 0770 /run/target-postgres"]
+    restart: "no"
+    volumes: ["target-sockets:/run/target-postgres"]
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+  disposable-target:
+    image: veraxiv-postgres:17.6-local
+    environment:
+      POSTGRES_DB: veraxiv_disposable
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set local database initialization password}
+    command: ["postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/target_hba.conf", "-c", "ident_file=/etc/postgresql/target_ident.conf", "-c", "unix_socket_directories=/var/run/postgresql,/run/target-postgres", "-c", "unix_socket_group=veraxiv-services", "-c", "unix_socket_permissions=0770"]
+    volumes:
+      - target-data:/var/lib/postgresql/data
+      - target-sockets:/run/target-postgres
+      - ./postgres-target/pg_hba.conf:/etc/postgresql/target_hba.conf:ro
+      - ./postgres-target/pg_ident.conf:/etc/postgresql/target_ident.conf:ro
+      - ./postgres-target/001-target.sql:/docker-entrypoint-initdb.d/001-target.sql:ro
+    depends_on:
+      target-socket-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "gosu postgres pg_isready -h /run/target-postgres -U postgres -d veraxiv_disposable"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+  runner:
+    volumes:
+      - target-sockets:/run/target-postgres:ro
+    depends_on:
+      disposable-target:
+        condition: service_healthy
+volumes:
+  target-data:
+  target-sockets:

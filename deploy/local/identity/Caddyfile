@@ -1,0 +1,17 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+http://localhost:5173 {
+	route {
+		@control path /v1/* /auth/* /health /healthz
+		reverse_proxy @control control:8080
+		reverse_proxy web:5173
+	}
+}
+
+identity.localhost:{$VERAXIV_IDP_HOST_PORT:8443} {
+	tls /run/secrets/identity.crt /run/secrets/identity.key
+	reverse_proxy keycloak:8080
+}

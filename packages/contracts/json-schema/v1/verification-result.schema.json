@@ -1,0 +1,159 @@
+{
+  "$id": "veraxiv://schemas/verification-result/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "assurance": {
+      "enum": [
+        "OBSERVE_ONLY",
+        "ADVISORY",
+        "PRE_EXECUTION_GATE",
+        "SDK_GATED",
+        "MANAGED_EXECUTION",
+        "MANAGED_EXECUTION_WITH_RECONCILIATION"
+      ],
+      "type": "string"
+    },
+    "checks": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "action_digest": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "evidence_root": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "issuer_at_issuance": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "policy_digest": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "schema": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "signature": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        },
+        "transparency": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_PROVIDED",
+            "NOT_REQUIRED",
+            "UNAVAILABLE"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action_digest",
+        "evidence_root",
+        "issuer_at_issuance",
+        "policy_digest",
+        "schema",
+        "signature",
+        "transparency"
+      ],
+      "type": "object"
+    },
+    "diagnostic_codes": {
+      "items": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+        "type": "string"
+      },
+      "maxItems": 1024,
+      "minItems": 0,
+      "type": "array"
+    },
+    "execution_status": {
+      "enum": [
+        "NOT_STARTED",
+        "CLAIMED",
+        "DISPATCHING",
+        "IN_PROGRESS",
+        "EXECUTED",
+        "EXECUTION_FAILED",
+        "OUTCOME_UNKNOWN"
+      ],
+      "type": "string"
+    },
+    "reconciliation_status": {
+      "enum": [
+        "NOT_STARTED",
+        "IN_PROGRESS",
+        "VERIFIED",
+        "DRIFT_DETECTED",
+        "RECONCILIATION_FAILED",
+        "INDETERMINATE"
+      ],
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "status": {
+      "enum": [
+        "VERIFIED_UNDER_POLICY",
+        "INVALID",
+        "INCOMPLETE",
+        "UNSUPPORTED"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "checks",
+    "diagnostic_codes",
+    "schema_version",
+    "status"
+  ],
+  "title": "verification-result",
+  "type": "object"
+}

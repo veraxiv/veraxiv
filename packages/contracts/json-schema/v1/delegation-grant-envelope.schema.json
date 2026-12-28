@@ -1,0 +1,21 @@
+{
+  "$id": "veraxiv://schemas/delegation-grant-envelope/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "payload": {
+      "$ref": "veraxiv://schemas/delegation-grant/1.0"
+    },
+    "signature": {
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "payload",
+    "signature"
+  ],
+  "title": "delegation-grant-envelope",
+  "type": "object"
+}

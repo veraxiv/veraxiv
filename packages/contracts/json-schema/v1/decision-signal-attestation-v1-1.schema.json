@@ -1,0 +1,147 @@
+{
+  "$id": "veraxiv://schemas/decision-signal-attestation/1.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "action_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "action_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "contract_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "contract_package_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "input_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "issued_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "type": "string"
+    },
+    "lifecycle_evidence": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "envelope": {
+          "$ref": "veraxiv://schemas/decision-evaluation-envelope/1.0"
+        },
+        "report": {
+          "type": "object"
+        },
+        "report_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "additionalProperties": false,
+          "maxProperties": 256,
+          "properties": {
+            "from_lifecycle": {
+              "const": "CANARY"
+            },
+            "to_lifecycle": {
+              "const": "ACTIVE"
+            }
+          },
+          "required": [
+            "from_lifecycle",
+            "to_lifecycle"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "envelope",
+        "report",
+        "report_digest",
+        "transition"
+      ],
+      "type": "object"
+    },
+    "lifecycle_evidence_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provider_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "provider_model": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "provider_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.1"
+    },
+    "signal": {
+      "$ref": "veraxiv://schemas/decision-signal/1.1"
+    },
+    "signal_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "signal_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action_digest",
+    "action_id",
+    "contract_id",
+    "contract_package_digest",
+    "expires_at",
+    "input_digest",
+    "issued_at",
+    "lifecycle_evidence",
+    "lifecycle_evidence_digest",
+    "provider_id",
+    "provider_model",
+    "provider_version",
+    "schema_version",
+    "signal",
+    "signal_digest",
+    "signal_id",
+    "tenant_id"
+  ],
+  "title": "decision-signal-attestation-v1-1",
+  "type": "object"
+}

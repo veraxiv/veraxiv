@@ -1,0 +1,14 @@
+{
+  "metadata": {
+    "schema_version": "1.0",
+    "provider": "teams",
+    "tenant_id": "tenant-a",
+    "teams_tenant_id": "11111111-2222-3333-4444-555555555555",
+    "app_id": "55555555-4444-3333-2222-111111111111",
+    "bot_id": "28:55555555-4444-3333-2222-111111111111",
+    "conversation_id": "19:owned@thread.v2",
+    "service_url": "https://smba.trafficmanager.net/teams/",
+    "console_url": "https://console.example.invalid/console"
+  },
+  "reference": "teams-review-8d8f3e06d2411ab83f834c46da962e1154a5210e694e1ec46734c015f6585a9d"
+}

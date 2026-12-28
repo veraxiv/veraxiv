@@ -1,0 +1,28 @@
+# Public original-issuer acquisition only; no native install/admin/DB capability.
+FROM golang:1.26.8-bookworm@sha256:dc9ad6c05acc7a88e5b71bde60a5fe3bd4b9f0db209011711b464107438a8107 AS go-build
+WORKDIR /workspace/integrations/assertions
+COPY integrations/assertions/ ./
+COPY integrations/runtimeconfig/ /workspace/integrations/runtimeconfig/
+COPY packages/contracts/runtime/go/ /workspace/packages/contracts/runtime/go/
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/veraxiv-workload-trust-acquire ./cmd/veraxiv-workload-trust-acquire
+
+FROM rust:1.98.1-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e AS native-build
+WORKDIR /workspace
+COPY enforcement/ ./enforcement/
+COPY packages/contracts/generated/rust/ ./packages/contracts/generated/rust/
+COPY packages/contracts/json-schema/ ./packages/contracts/json-schema/
+COPY services/control/signer/ ./services/control/signer/
+RUN --mount=type=cache,id=veraxiv-local-rust-target,target=/cargo-target \
+    --mount=type=cache,id=veraxiv-local-rust-registry,target=/usr/local/cargo/registry \
+    CARGO_TARGET_DIR=/cargo-target cargo build --locked --release --manifest-path enforcement/identity/Cargo.toml --bin veraxiv-workload-jwks-check \
+    && mkdir -p /out && cp /cargo-target/release/veraxiv-workload-jwks-check /out/
+
+FROM debian:bookworm-20260824-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+COPY --from=go-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=go-build /out/veraxiv-workload-trust-acquire /usr/local/bin/veraxiv-workload-trust-acquire
+COPY --from=native-build /out/veraxiv-workload-jwks-check /usr/local/bin/veraxiv-workload-jwks-check
+USER 21001:21001
+ENTRYPOINT ["/usr/local/bin/veraxiv-workload-trust-acquire"]
+CMD ["/run/acquisition/service.json"]

@@ -1,0 +1,205 @@
+{
+  "$id": "veraxiv://schemas/decision-contract/1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "maxProperties": 256,
+  "properties": {
+    "answer_space": {
+      "items": {
+        "enum": [
+          "binary",
+          "choice",
+          "score",
+          "record"
+        ],
+        "type": "string"
+      },
+      "maxItems": 1024,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "budgets": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "allowed_clock_skew_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "approval_ttl_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "convergence_deadline_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "decision_ttl_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "evidence_ttl_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_attempts": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "provider_deadline_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "signal_ttl_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allowed_clock_skew_ms",
+        "approval_ttl_ms",
+        "convergence_deadline_ms",
+        "decision_ttl_ms",
+        "evidence_ttl_ms",
+        "max_attempts",
+        "provider_deadline_ms",
+        "signal_ttl_ms"
+      ],
+      "type": "object"
+    },
+    "contract_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    },
+    "contract_version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "dataset_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "fallbacks": {
+      "additionalProperties": false,
+      "maxProperties": 256,
+      "properties": {
+        "provider_error": {
+          "enum": [
+            "DENY",
+            "REQUIRE_APPROVAL",
+            "REQUIRE_VERIFICATION",
+            "DEFER",
+            "ERROR_FAIL_CLOSED"
+          ],
+          "type": "string"
+        },
+        "schema_error": {
+          "enum": [
+            "DENY",
+            "REQUIRE_APPROVAL",
+            "REQUIRE_VERIFICATION",
+            "DEFER",
+            "ERROR_FAIL_CLOSED"
+          ],
+          "type": "string"
+        },
+        "timeout": {
+          "enum": [
+            "DENY",
+            "REQUIRE_APPROVAL",
+            "REQUIRE_VERIFICATION",
+            "DEFER",
+            "ERROR_FAIL_CLOSED"
+          ],
+          "type": "string"
+        },
+        "unknown": {
+          "enum": [
+            "DENY",
+            "REQUIRE_APPROVAL",
+            "REQUIRE_VERIFICATION",
+            "DEFER",
+            "ERROR_FAIL_CLOSED"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider_error",
+        "schema_error",
+        "timeout",
+        "unknown"
+      ],
+      "type": "object"
+    },
+    "input_schema_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "max_false_allow_rate": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "minimum_evaluation_samples": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "output_schema_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "privacy_mode": {
+      "enum": [
+        "LOCAL_ONLY",
+        "REDACTED_CLOUD",
+        "FULL_CLOUD"
+      ],
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "semantics": {
+      "maxLength": 4096,
+      "type": "string"
+    },
+    "tenant_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "answer_space",
+    "budgets",
+    "contract_id",
+    "contract_version",
+    "dataset_digest",
+    "fallbacks",
+    "input_schema_digest",
+    "max_false_allow_rate",
+    "minimum_evaluation_samples",
+    "output_schema_digest",
+    "privacy_mode",
+    "schema_version",
+    "semantics",
+    "tenant_id"
+  ],
+  "title": "decision-contract",
+  "type": "object"
+}

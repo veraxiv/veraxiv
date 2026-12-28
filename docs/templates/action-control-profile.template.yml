@@ -1,0 +1,74 @@
+# Human-readable planning template. Veraxiv does not import this YAML file.
+template_version: 1
+document_type: action-control-profile-draft
+metadata:
+  name: replace-with-short-profile-name
+  status: draft
+  owner: replace-with-owning-team-or-operator
+
+target:
+  adapter: replace-with-managed-adapter
+  resource_type: replace-with-resource-kind
+  environment: disposable-local
+  direct_agent_access_blocked: false # Set true only after testing the target boundary.
+
+action:
+  type: replace-with-action-type
+  immutable_fields: []
+  maximum_effect: describe-the-smallest-bounded-effect
+  idempotency_behavior: describe-same-key-and-changed-body-handling
+
+identity:
+  actor_source: authenticated-server-context
+  tenant_source: authenticated-server-context
+  accepted_workload_audience: replace-with-exact-audience
+
+delegation:
+  allowed_actions: []
+  resource_constraints: []
+  expires_after: replace-with-short-duration
+  revocation_checked_at_execution: true
+  use_limit: 1
+
+evidence:
+  required_task_reference: true
+  required_artifacts: []
+  required_context: []
+  freshness_rule: describe-how-age-and-source-are-checked
+  missing_evidence_result: NON_ALLOW
+
+decision:
+  deterministic_conditions: []
+  model_signal_required: false
+  model_signal_can_authorize: false
+  unavailable_dependency_result: NON_ALLOW
+
+review:
+  required_when: []
+  reviewer_role: replace-with-specific-role
+  fresh_human_authentication: true
+  binds_action_and_decision_digest: true
+  reevaluate_after_approval: true
+
+execution:
+  adapter_receives_only_approved_action: true
+  target_credential_scope: replace-with-least-privilege-scope
+  one_use_admission: true
+  timeout_result: OUTCOME_UNKNOWN
+
+reconciliation:
+  observation_source: replace-with-independent-target-read
+  expected_state: describe-the-observable-result
+  mismatch_result: DRIFT_DETECTED
+  receipt_verification_roots: provision-outside-target-data
+
+examples:
+  allow_case: describe-valid-action-and-expected-observation
+  deny_case: describe-out-of-scope-action-and-zero-side-effects
+  changed_after_review: describe-refusal-and-zero-side-effects
+  dependency_outage: describe-non-allow-result
+
+status:
+  implementation_paths: []
+  scoped_evidence: []
+  known_gaps: []
